@@ -8,7 +8,7 @@
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Default-orange.svg" alt="HACS"></a>
   <a href="https://github.com/rine77/homeassistantedupage/actions/workflows/hassfest.yml"><img src="https://github.com/rine77/homeassistantedupage/actions/workflows/hassfest.yml/badge.svg" alt="Validate with hassfest"></a>
   <a href="https://github.com/rine77/homeassistantedupage/actions/workflows/tests.yml"><img src="https://github.com/rine77/homeassistantedupage/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <a href="https://www.buymeacoffee.com/rine77><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-yellow?logo=buymeacoffee&logoColor=black" alt="Support"></a>
+  <a href="https://www.buymeacoffee.com/rine77"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-yellow?logo=buymeacoffee&logoColor=black" alt="Support"></a>
 </p>
 
 EduPage for Home Assistant is an unofficial custom integration for the [EduPage](https://www.edupage.org/) school information system. It imports school data into Home Assistant so it can be displayed in calendars and dashboards or used in templates, scripts, and automations.
@@ -17,6 +17,68 @@ The integration is based on the [edupage-api](https://github.com/EdupageAPI/edup
 
 > [!IMPORTANT]
 > This project is not affiliated with or supported by EduPage. The information available to Home Assistant depends on the features enabled by the school and the permissions of the EduPage account.
+
+## Supported account types
+
+| Account type | Status |
+| --- | --- |
+| Student | Supported |
+| Parent | Supported |
+| Teacher | In development |
+
+Teacher account support is currently being developed and validated
+with community testers. See [#162](https://github.com/rine77/homeassistantedupage/issues/162)
+and [#170](https://github.com/rine77/homeassistantedupage/pull/170)
+for the ongoing pilot.
+
+Feature availability depends on account permissions, school
+configuration and EduPage API capabilities.
+
+## Project status and roadmap
+
+The integration is actively maintained and is progressing towards
+a stable 1.0 release.
+
+Our current development priorities are:
+
+- Reliability and account handling
+- Teacher account support
+- Student and parent experience
+- Automation-friendly Home Assistant integration
+- Quality and maintainability
+
+See [Road to 1.0 – The Next Chapter](https://github.com/rine77/homeassistantedupage/discussions/172)
+for our development goals, release criteria and community discussions.
+
+The roadmap describes development priorities rather than a fixed
+release schedule.
+
+<details>
+<summary>Table of contents</summary>
+
+- [Features](#features)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Authentication](#authentication-and-reauthentication)
+- [Entities](#entities)
+- [Calendars](#calendars)
+- [Homework](#homework-to-do-list)
+- [Assignment summary sensors](#assignment-summary-sensors)
+- [Grades](#grade-sensors)
+- [Text assessments](#text-assessments)
+- [Notifications](#notifications)
+- [Substitution and ringing sensors](#substitution-and-ringing-sensors)
+- [Services](#services)
+- [Update interval](#update-interval)
+- [Troubleshooting](#troubleshooting)
+- [Privacy and security](#privacy-and-security)
+- [Reporting a problem](#reporting-a-problem)
+- [Contributing](#contributing)
+- [Support](#support)
+- [Credits](#credits)
+- [License](#license)
+
+</details>
 
 ## Features
 
@@ -77,6 +139,9 @@ config/
 
 ## Configuration
 
+The following instructions apply to supported student and parent
+accounts. Teacher account support is not yet generally available.
+
 1. Open **Settings → Devices & services** in Home Assistant.
 2. Select **Add integration**.
 3. Search for **EduPage**.
@@ -106,6 +171,7 @@ The exact entity IDs are assigned by Home Assistant and may differ from the exam
 | Canteen calendar | Current or next meal | Snack, lunch, and afternoon-snack events |
 | Assignments calendar | Current or next assignment | Homework deadlines and exams as all-day events |
 | Subject sensor | Number of grades | Grade details in attributes |
+| Text assessments sensor | Number of text assessments | Text assessments and available behaviour notes |
 | Notification sensor | Number of notifications | Structured events, event counts, and legacy flat attributes |
 | Event entity | Timestamp of the latest supported event | New grade, homework, message, exam, timetable-change, arrival, and behaviour-note events |
 | Homework to-do list | Number of incomplete homework items | Native read-only to-do items with deadlines and completion status |
@@ -307,6 +373,53 @@ Separate sensors expose the arithmetic average for numeric grades in the first a
 - `subject_averages`
 
 If no numeric grades are available, the sensor reports an unknown value.
+
+### Text assessments
+
+Each student has a **Text assessments** sensor. Its state is the total number
+returned by EduPage's text-grade API for the current grading period. It includes
+behavior notes when the API supplies them. The `assessments` attribute contains
+up to 50 entries, newest dated entry first, with `id`, `text`, `type`, `date`,
+`subject_id` and `subject`. Undated entries follow dated entries. `latest` holds
+the first exposed entry, or `null` when none can be exposed.
+`latest_with_text` holds the newest entry with a non-empty comment, even if it
+is outside the exposed list. Whitespace-only comments are ignored for this
+attribute. An entry too large to fit the attribute budget is not exposed. Types are the raw
+EduPage values; no interpretation as positive/negative behavior is applied.
+Subject selection for numeric grade sensors does not hide these assessments.
+
+The attribute list is also limited by size: `assessments_exposed` and
+`assessments_truncated` indicate how much is shown. The count covers all returned
+entries. A failed optional fetch retains the last known count and attributes,
+with `data_stale: true`. Without a previous value the sensor is unavailable.
+API 0.13.0 may fail for accounts with no text-grade collection and skips entries
+without a subject ID; such data cannot currently be exposed by this integration.
+Diagnostics include only fetch status and count, never assessment contents.
+
+Existing subject sensors also expose matching entries under `text_assessments`,
+with `text_assessments_count`, `text_assessments_exposed`,
+`text_assessments_truncated`, `text_assessments_latest` and
+`text_assessments_latest_with_text`. These attributes do not affect the numeric
+grade count or average. Their independent freshness is indicated by
+`text_assessments_data_stale`; cached text assessments survive temporary fetch
+failures and restarts. The overview remains available independently of which
+subject sensors are selected.
+
+Example Markdown dashboard card (replace the entity ID with yours):
+
+```yaml
+type: markdown
+title: Latest text assessment
+content: >-
+  {% set latest = state_attr('sensor.edupage_text_assessments_student', 'latest_with_text') %}
+  {% if latest %}
+  **{{ latest.subject or 'General' }}** — {{ latest.date or 'No date' }}
+
+  {{ latest.text or 'No text' }}
+  {% else %}
+  No text assessment available.
+  {% endif %}
+```
 
 ## Notifications
 
@@ -590,6 +703,7 @@ When creating an issue, include:
 
 - the integration version;
 - the Home Assistant version;
+- the EduPage account type (student, parent, or teacher);
 - a concise description of the expected and actual behavior;
 - relevant, sanitized log messages;
 - whether the account uses two-factor authentication;
@@ -597,56 +711,35 @@ When creating an issue, include:
 
 Never post credentials, PHP session IDs, or personally identifiable school data.
 
-### Text assessments
-
-Each student has a **Text assessments** sensor. Its state is the total number
-returned by EduPage's text-grade API for the current grading period. It includes
-behavior notes when the API supplies them. The `assessments` attribute contains
-up to 50 entries, newest dated entry first, with `id`, `text`, `type`, `date`,
-`subject_id` and `subject`. Undated entries follow dated entries. `latest` holds
-the first exposed entry, or `null` when none can be exposed.
-`latest_with_text` holds the newest entry with a non-empty comment, even if it
-is outside the exposed list. Whitespace-only comments are ignored for this
-attribute. An entry too large to fit the attribute budget is not exposed. Types are the raw
-EduPage values; no interpretation as positive/negative behavior is applied.
-Subject selection for numeric grade sensors does not hide these assessments.
-
-The attribute list is also limited by size: `assessments_exposed` and
-`assessments_truncated` indicate how much is shown. The count covers all returned
-entries. A failed optional fetch retains the last known count and attributes,
-with `data_stale: true`. Without a previous value the sensor is unavailable.
-API 0.13.0 may fail for accounts with no text-grade collection and skips entries
-without a subject ID; such data cannot currently be exposed by this integration.
-Diagnostics include only fetch status and count, never assessment contents.
-
-Existing subject sensors also expose matching entries under `text_assessments`,
-with `text_assessments_count`, `text_assessments_exposed`,
-`text_assessments_truncated`, `text_assessments_latest` and
-`text_assessments_latest_with_text`. These attributes do not affect the numeric
-grade count or average. Their independent freshness is indicated by
-`text_assessments_data_stale`; cached text assessments survive temporary fetch
-failures and restarts. The overview remains available independently of which
-subject sensors are selected.
-
-Example Markdown dashboard card (replace the entity ID with yours):
-
-```yaml
-type: markdown
-title: Latest text assessment
-content: >-
-  {% set latest = state_attr('sensor.edupage_text_assessments_student', 'latest_with_text') %}
-  {% if latest %}
-  **{{ latest.subject or 'General' }}** — {{ latest.date or 'No date' }}
-
-  {{ latest.text or 'No text' }}
-  {% else %}
-  No text assessment available.
-  {% endif %}
-```
-
 ## Contributing
 
-Bug reports, documentation improvements, translations, and pull requests are welcome. Please keep pull requests focused on one topic and include tests for behavior changes where possible.
+This project benefits from users across different countries,
+schools and EduPage account types.
+
+You do not need to be a developer to contribute.
+
+We welcome:
+
+- Real-world use cases and feature suggestions
+- Testing of development versions
+- Bug reports and privacy-safe diagnostics
+- Documentation improvements
+- Translations
+- Code contributions and regression tests
+
+We are particularly interested in feedback from teachers and users
+with different EduPage account configurations.
+
+Please use GitHub Discussions for ideas and general feedback, and
+GitHub Issues for reproducible bugs and concrete feature requests.
+
+Keep pull requests focused on one topic and include tests for
+behavior changes where possible.
+
+- [Roadmap](https://github.com/rine77/homeassistantedupage/discussions/172)
+- [Discussions](https://github.com/rine77/homeassistantedupage/discussions)
+- [Issues](https://github.com/rine77/homeassistantedupage/issues)
+- [Pull requests](https://github.com/rine77/homeassistantedupage/pulls)
 
 ## Support
 

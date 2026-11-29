@@ -11,6 +11,13 @@
   <a href="https://www.buymeacoffee.com/rine77"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-yellow?logo=buymeacoffee&logoColor=black" alt="Support"></a>
 </p>
 
+<p align="center">
+  <b>English</b> |
+  <a href="README.sk.md">Slovenčina</a> |
+  <a href="README.pl.md">Polski</a> |
+  <a href="README.de.md">Deutsch</a>
+</p>
+
 EduPage for Home Assistant is an unofficial custom integration for the [EduPage](https://www.edupage.org/) school information system. It imports school data into Home Assistant so it can be displayed in calendars and dashboards or used in templates, scripts, and automations.
 
 The integration is based on the [edupage-api](https://github.com/EdupageAPI/edupage-api) Python library.

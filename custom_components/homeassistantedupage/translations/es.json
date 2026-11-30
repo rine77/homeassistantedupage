@@ -69,7 +69,8 @@
         "title": "Seleccionar asignaturas",
         "description": "Selecciona las asignaturas para las que se deben crear sensores de calificaciones. Los demás sensores de EduPage no se verán afectados.",
         "data": {
-          "subject_ids": "Asignaturas"
+          "subject_ids": "Asignaturas",
+          "hide_technical_notifications": "Ocultar notificaciones técnicas h_*"
         }
       }
     }
@@ -83,6 +84,18 @@
       "timetable_change": "Se recibió un cambio en el horario",
       "arrival_at_school": "Se registró una llegada a la escuela",
       "new_note": "Se recibió una nueva nota de comportamiento"
+    }
+  },
+  "entity": {
+    "calendar": {
+      "lessons": {
+        "name": "Contenido de las clases"
+      }
+    },
+    "sensor": {
+      "subject_plans": {
+        "name": "Planes de asignaturas"
+      }
     }
   }
 }

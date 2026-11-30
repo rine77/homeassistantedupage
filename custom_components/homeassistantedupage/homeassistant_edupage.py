@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 
@@ -105,6 +106,31 @@ class Edupage:
         except Exception as e:  # noqa: BLE001
             _LOGGER.error("EDUPAGE unexpected session-load error: %s", e)
             raise UpdateFailed(f"EduPage session load failed: {e}") from e
+
+    async def get_learning_plans(self, student, kind, *args):
+        """Read an optional source without treating parser errors as auth failure.
+
+        The coordinator owns the session lock. Cancellation must finish the
+        executor job before releasing that lock or unloading the entry.
+        """
+        method = (
+            self.api.get_lesson_plans
+            if kind == "lesson_plans"
+            else self.api.get_subject_plans
+        )
+        job = self.hass.async_add_executor_job(method, student, *args)
+        cancellation = None
+        while not job.done():
+            try:
+                # wait() never forwards cancellation to the executor future.
+                await asyncio.wait((job,))
+            except asyncio.CancelledError as exc:
+                cancellation = exc
+        if cancellation is not None:
+            if not job.cancelled():
+                job.exception()
+            raise cancellation
+        return job.result()
 
     async def get_classes(self):
         try:

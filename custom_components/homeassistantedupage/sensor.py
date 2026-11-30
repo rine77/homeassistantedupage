@@ -1,3 +1,4 @@
+from .learning_plans import EduPageSubjectPlansSensor
 import logging
 import json
 from collections import defaultdict
@@ -239,6 +240,7 @@ async def async_setup_entry(
 
     sensors.append(EduPageTextAssessmentSensor(coordinator, student_id, student_name))
 
+    sensors.append(EduPageSubjectPlansSensor(coordinator, coordinator.data.get("student", {})))
     async_add_entities(sensors, True)
 
 

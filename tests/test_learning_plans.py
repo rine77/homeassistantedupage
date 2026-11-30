@@ -19,7 +19,7 @@ from custom_components.homeassistantedupage.learning_plans import (
 )
 from edupage_api.lesson_plans import LessonPlan, PlanAttachment
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from ha_test_helpers import MockConfigEntry
 
 NOW = datetime(2026, 11, 20, 14, tzinfo=timezone.utc)
 STUDENT = SimpleNamespace(person_id=1, name="Example Student")

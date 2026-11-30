@@ -120,6 +120,11 @@ async def test_expired_session_during_refresh_starts_reauth(hass: HomeAssistant)
         reauth.assert_not_called()
 
         coordinator = hass.data[DOMAIN][entry.entry_id]
+        # Allow the independent initial learning snapshot to finish before
+        # asserting that a later failed account refresh preserves this object.
+        await hass.async_block_till_done()
+        if pending := getattr(coordinator, "_startup_learning_plans_task", None):
+            await pending
         initial_data = coordinator.data
         await coordinator.async_request_refresh()
 

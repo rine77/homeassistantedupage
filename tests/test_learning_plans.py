@@ -407,13 +407,42 @@ async def test_cancelled_plan_read_keeps_real_executor_under_session_lock(hass):
 
 
 async def test_generated_learning_ids_do_not_repeat_device_name(hass):
-    from homeassistant.helpers.entity_platform import _async_derive_object_ids
+    from homeassistant.helpers import entity_registry as er
 
-    c = Mock(data=data(), last_update_success=True)
-    entity = EduPageLessonCalendar(c, data()["student"])
-    entity.internal_integration_suggested_object_id = None
-    suggested, base = _async_derive_object_ids(entity, Mock(entity_namespace=None))
-    assert suggested is None and base == "lessons"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "username": "parent",
+            "subdomain": "school",
+            "PHPSESSID": "test-cookie",
+            "student_id": 1,
+            "student_name": "Example Student",
+        },
+    )
+    entry.add_to_hass(hass)
+    snapshot = data()
+    snapshot["grades"] = []
+    with (
+        patch.object(Edupage, "login", AsyncMock(return_value=True)),
+        patch.object(Edupage, "get_students", AsyncMock(return_value=[STUDENT])),
+        patch.object(Edupage, "get_learning_plans", AsyncMock(return_value=[])),
+        patch(
+            "custom_components.homeassistantedupage._collect_data",
+            AsyncMock(return_value=snapshot),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        generated = {entity.unique_id: entity.entity_id for entity in entities}
+        assert (
+            generated["edupage_1_lessons"] == "calendar.edupage_example_student_lessons"
+        )
+        assert (
+            generated["edupage_1_subject_plans"]
+            == "sensor.edupage_example_student_subject_plans"
+        )
+        await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_reload_cache_retains_subjects_and_success_time_on_failure(hass, caplog):

@@ -1,3 +1,4 @@
+from .learning_plans import EduPageLessonCalendar
 import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any, Optional
@@ -36,6 +37,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     )
     calendars.append(edupage_assignments_calendar)
 
+    calendars.append(EduPageLessonCalendar(coordinator, coordinator.data.get("student", {})))
     async_add_entities(calendars)
 
     _LOGGER.debug("CALENDAR async_setup_entry finished.")

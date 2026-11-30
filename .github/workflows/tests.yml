@@ -46,5 +46,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "homeassistant==$HA_VERSION" "$HA_TEST_PLUGIN" edupage-api==0.14.1 unidecode
 
+      # Remove this temporary pin and bump manifest.json after the SDK PR is released.
+      - name: Install lesson-plan SDK under review
+        run: python -m pip install "edupage-api @ git+https://github.com/michalmedvecky/edupage-api.git@c15e9b5ba1cc5cf0ccd6a0aef8e263dad73ff3bc"
+
       - name: Run tests
         run: pytest tests -v

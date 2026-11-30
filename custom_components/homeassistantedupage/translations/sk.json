@@ -69,7 +69,8 @@
         "title": "Výber predmetov",
         "description": "Vyberte predmety, pre ktoré sa majú vytvoriť senzory známok. Ostatné entity EduPage zostanú bez zmeny.",
         "data": {
-          "subject_ids": "Predmety"
+          "subject_ids": "Predmety",
+          "hide_technical_notifications": "Skryť technické oznámenia h_*"
         }
       }
     }
@@ -83,6 +84,18 @@
       "timetable_change": "Bola zverejnená zmena rozvrhu alebo suplovanie",
       "arrival_at_school": "Bol zaznamenaný príchod do školy",
       "new_note": "Bola pridaná pochvala alebo poznámka"
+    }
+  },
+  "entity": {
+    "calendar": {
+      "lessons": {
+        "name": "Preberané učivo"
+      }
+    },
+    "sensor": {
+      "subject_plans": {
+        "name": "Plány výučby"
+      }
     }
   }
 }

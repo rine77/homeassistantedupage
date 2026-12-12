@@ -116,8 +116,8 @@ class EdupageCalendar(CoordinatorEntity, CalendarEntity):
             room = lesson.classrooms[0].name
             description += f"\nRoom: {room}"
         local_tz = ZoneInfo(self.hass.config.time_zone)
-        start_time = datetime.combine(day, lesson.start_time).astimezone(local_tz)
-        end_time = datetime.combine(day, lesson.end_time).astimezone(local_tz)
+        start_time = datetime.combine(day, lesson.start_time, tzinfo=local_tz)
+        end_time = datetime.combine(day, lesson.end_time, tzinfo=local_tz)
         lesson_subject = lesson.subject.name if lesson.subject else "Unknown Subject"
         if not lesson.subject and lesson.is_event and lesson.curriculum:
             # edupage-api stores flags.event.name in curriculum for events.
@@ -250,14 +250,20 @@ class EdupageCanteenCalendar(CoordinatorEntity, CalendarEntity):
     def map_meal_to_calender_event(self, meal: Meal, day: date) -> Optional[CalendarEvent]:
         local_tz = ZoneInfo(self.hass.config.time_zone)
         if meal.served_from is None or meal.served_to is None:
-            # No serving window exposed by EduPage; show an all-event-day slot.
-            start_time = datetime.combine(day, datetime.min.time()).astimezone(local_tz)
-            end_time = start_time + timedelta(days=1)
+            # No serving window exposed by EduPage; show a local all-day slot.
+            start_time = datetime.combine(day, time.min, tzinfo=local_tz)
+            end_time = datetime.combine(
+                day + timedelta(days=1), time.min, tzinfo=local_tz
+            )
         else:
-            start_time = datetime.combine(day, meal.served_from.time()).astimezone(local_tz)
-            end_time = datetime.combine(day, meal.served_to.time()).astimezone(local_tz)
+            start_time = datetime.combine(
+                day, meal.served_from.time(), tzinfo=local_tz
+            )
+            end_time = datetime.combine(day, meal.served_to.time(), tzinfo=local_tz)
             if end_time <= start_time:
-                end_time = end_time + timedelta(days=1)
+                end_time = datetime.combine(
+                    day + timedelta(days=1), meal.served_to.time(), tzinfo=local_tz
+                )
 
         summary = meal.meal_type.name.replace("_", " ").capitalize()
         description = meal.title

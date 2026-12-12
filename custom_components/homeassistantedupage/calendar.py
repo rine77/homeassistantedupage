@@ -135,8 +135,9 @@ class EdupageCalendar(CoordinatorEntity, CalendarEntity):
 
     def find_lesson_now_or_next_across_days(self) -> Optional[CalendarEvent]:
         lessons_by_day = self.coordinator.data.get("timetable", {})
-        current_time = datetime.now().time()
-        current_day = datetime.now().date()
+        now = datetime.now(ZoneInfo(self.hass.config.time_zone))
+        current_time = now.time()
+        current_day = now.date()
 
         # Step 1: look for a lesson currently in progress.
         lessons_today = lessons_by_day.get(current_day, [])
@@ -277,12 +278,12 @@ class EdupageCanteenCalendar(CoordinatorEntity, CalendarEntity):
 
     def find_meal_now_or_next_across_days(self) -> Optional[CalendarEvent]:
         canteen_menu = self.coordinator.data.get("canteen_menu", {})
-        now = datetime.now()
+        local_tz = ZoneInfo(self.hass.config.time_zone)
+        now = datetime.now(local_tz)
         today = now.date()
 
         # Each entry is (day, meal, start_datetime_or_None, end_datetime_or_None).
-        # All values are datetimes (or None) so they can be compared against
-        # ``now`` without mixing ``datetime.time`` and ``datetime.datetime``.
+        # Keep every comparison datetime in the same configured local timezone.
         meals_by_time = []
         for day, meals in canteen_menu.items():
             for meal in meals:
@@ -290,14 +291,20 @@ class EdupageCanteenCalendar(CoordinatorEntity, CalendarEntity):
                     continue
                 if meal.served_from is None:
                     # No serving window exposed by EduPage: the meal occupies
-                    # the whole day (midnight -> next midnight).
-                    start_dt = datetime.combine(day, datetime.min.time())
-                    end_dt = start_dt + timedelta(days=1)
+                    # the local calendar day (midnight -> next midnight).
+                    start_dt = datetime.combine(day, time.min, tzinfo=local_tz)
+                    end_dt = datetime.combine(
+                        day + timedelta(days=1), time.min, tzinfo=local_tz
+                    )
                     meals_by_time.append((day, meal, start_dt, end_dt))
                     continue
-                start_dt = datetime.combine(day, meal.served_from.time())
+                start_dt = datetime.combine(
+                    day, meal.served_from.time(), tzinfo=local_tz
+                )
                 end_dt = (
-                    datetime.combine(day, meal.served_to.time())
+                    datetime.combine(
+                        day, meal.served_to.time(), tzinfo=local_tz
+                    )
                     if meal.served_to
                     else None
                 )
@@ -314,7 +321,9 @@ class EdupageCanteenCalendar(CoordinatorEntity, CalendarEntity):
         next_day = None
         next_start = None
         for day, meal, start_dt, end_dt in meals_by_time:
-            candidate = start_dt or datetime.combine(day, datetime.min.time())
+            candidate = start_dt or datetime.combine(
+                day, time.min, tzinfo=local_tz
+            )
             if candidate > now:
                 if next_start is None or candidate < next_start:
                     next_start = candidate

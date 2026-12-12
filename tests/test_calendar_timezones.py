@@ -1,6 +1,6 @@
 """Regression tests for EduPage calendar local wall-clock times."""
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import os
 import time as system_time
 from types import SimpleNamespace
@@ -116,4 +116,156 @@ def test_meal_without_window_spans_local_calendar_day(hass, zone_name, day):
     assert event.start == datetime.combine(day, time.min, tzinfo=local_tz)
     assert event.end == datetime.combine(
         day + timedelta(days=1), time.min, tzinfo=local_tz
+    )
+
+
+@pytest.mark.parametrize("zone_name", _TIMEZONES)
+@pytest.mark.parametrize(
+    ("scenario", "local_time"),
+    [("current", time(8, 15)), ("next", time(8, 50)), ("midnight", time(0, 30))],
+)
+def test_lesson_event_selection_uses_ha_local_time(
+    hass, freezer, zone_name, scenario, local_time
+):
+    """The lesson entity selects events using the configured HA timezone."""
+    day = date(2026, 1, 15)
+    local_tz = ZoneInfo(zone_name)
+    hass.config.time_zone = zone_name
+    frozen_local = datetime.combine(day, local_time, tzinfo=local_tz)
+    freezer.move_to(frozen_local.astimezone(timezone.utc))
+
+    if scenario == "midnight":
+        timetable = {
+            day - timedelta(days=1): [
+                _selector_lesson(time(23, 40), time(23, 59), "Previous day")
+            ],
+            day: [_selector_lesson(time(1), time(2), "Target")],
+        }
+        expected = datetime.combine(day, time(1), tzinfo=local_tz)
+    else:
+        timetable = {
+            day: [
+                _selector_lesson(time(7), time(7, 30), "Earlier"),
+                _selector_lesson(time(8), time(8, 30), "Current"),
+                _selector_lesson(time(9), time(9, 30), "Next"),
+            ]
+        }
+        expected_hour = 8 if scenario == "current" else 9
+        expected = datetime.combine(day, time(expected_hour), tzinfo=local_tz)
+
+    coordinator = SimpleNamespace(
+        data={**_student_data(), "timetable": timetable}
+    )
+    calendar = EdupageCalendar(coordinator, {})
+    calendar.hass = hass
+
+    event = calendar.event
+
+    assert event is not None
+    assert event.start == expected
+
+
+def _selector_lesson(start, end, title):
+    """Build one lesson for the actual event-selector path."""
+    return SimpleNamespace(
+        start_time=start,
+        end_time=end,
+        teachers=[],
+        classrooms=[],
+        subject=SimpleNamespace(name=title),
+        is_event=False,
+        curriculum=None,
+        is_cancelled=False,
+    )
+
+
+@pytest.mark.parametrize("zone_name", _TIMEZONES)
+@pytest.mark.parametrize(
+    ("scenario", "local_time"),
+    [("current", time(12, 30)), ("next", time(13, 30)), ("midnight", time(0, 30))],
+)
+def test_meal_event_selection_uses_ha_local_time(
+    hass, freezer, zone_name, scenario, local_time
+):
+    """The canteen entity selects events using the configured HA timezone."""
+    day = date(2026, 1, 15)
+    local_tz = ZoneInfo(zone_name)
+    hass.config.time_zone = zone_name
+    frozen_local = datetime.combine(day, local_time, tzinfo=local_tz)
+    freezer.move_to(frozen_local.astimezone(timezone.utc))
+
+    if scenario == "midnight":
+        canteen_menu = {
+            day - timedelta(days=1): [
+                _selector_meal(
+                    day - timedelta(days=1),
+                    time(23, 40),
+                    time(23, 59),
+                    "Previous day",
+                )
+            ],
+            day: [_selector_meal(day, time(1), time(2), "Target")],
+        }
+        expected = datetime.combine(day, time(1), tzinfo=local_tz)
+    else:
+        canteen_menu = {
+            day: [
+                _selector_meal(day, time(11), time(12), "Earlier"),
+                _selector_meal(day, time(12), time(13), "Current"),
+                _selector_meal(day, time(14), time(15), "Next"),
+            ]
+        }
+        expected_hour = 12 if scenario == "current" else 14
+        expected = datetime.combine(day, time(expected_hour), tzinfo=local_tz)
+
+    coordinator = SimpleNamespace(
+        data={**_student_data(), "canteen_menu": canteen_menu}
+    )
+    calendar = EdupageCanteenCalendar(coordinator, {})
+    calendar.hass = hass
+
+    event = calendar.event
+
+    assert event is not None
+    assert event.start == expected
+
+
+@pytest.mark.parametrize("zone_name", _TIMEZONES)
+def test_all_day_meal_selection_uses_ha_local_midnight(hass, freezer, zone_name):
+    """An all-day meal belongs to the current HA-local day after midnight."""
+    day = date(2026, 1, 15)
+    previous_day = day - timedelta(days=1)
+    local_tz = ZoneInfo(zone_name)
+    hass.config.time_zone = zone_name
+    frozen_local = datetime.combine(day, time(0, 30), tzinfo=local_tz)
+    freezer.move_to(frozen_local.astimezone(timezone.utc))
+    canteen_menu = {
+        previous_day: [
+            _selector_meal(previous_day, time(23, 40), time(23, 59), "Previous day")
+        ],
+        day: [_selector_meal(day, None, None, "All-day")],
+    }
+    coordinator = SimpleNamespace(
+        data={**_student_data(), "canteen_menu": canteen_menu}
+    )
+    calendar = EdupageCanteenCalendar(coordinator, {})
+    calendar.hass = hass
+
+    event = calendar.event
+
+    assert event is not None
+    assert event.description == "All-day"
+    assert event.start == datetime.combine(day, time.min, tzinfo=local_tz)
+    assert event.end == datetime.combine(
+        day + timedelta(days=1), time.min, tzinfo=local_tz
+    )
+
+
+def _selector_meal(day, start, end, title):
+    """Build one canteen meal for the actual event-selector path."""
+    return SimpleNamespace(
+        served_from=datetime.combine(day, start) if start is not None else None,
+        served_to=datetime.combine(day, end) if end is not None else None,
+        meal_type=SimpleNamespace(name="LUNCH"),
+        title=title,
     )

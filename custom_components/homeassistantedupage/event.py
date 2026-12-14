@@ -96,18 +96,19 @@ def _serialize_value(value: Any) -> Any:
     return str(value)
 
 
-def _pending_event_ids(coordinator) -> set[int]:
-    """Return the per-entry set of held-back event IDs.
+def _event_ids(coordinator, attribute: str) -> set[int]:
+    """Return a per-entry event-ID set stored on the coordinator.
 
-    The set lives on the coordinator so that it survives an unload and setup of
-    only the event platform. It is deliberately not persisted: an entry that is
-    already present again at a fresh setup stays silent.
+    Keeping the sets on the coordinator makes them survive an unload and setup
+    of only the event platform: a deferred delivery therefore stays pending and
+    an already delivered event stays consumed. They are deliberately not
+    persisted, so entries present at a fresh setup remain baseline and silent.
     """
-    pending = getattr(coordinator, "pending_event_ids", None)
-    if pending is None:
-        pending = set()
-        setattr(coordinator, "pending_event_ids", pending)
-    return pending
+    ids = getattr(coordinator, attribute, None)
+    if ids is None:
+        ids = set()
+        setattr(coordinator, attribute, ids)
+    return ids
 
 
 class EduPageEventEntity(CoordinatorEntity, EventEntity):
@@ -125,13 +126,13 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         self._attr_device_info = student_device_info(
             self._student_id, self._student_name
         )
-        # Entries whose attribution is not decidable yet. They are deliberately
-        # absent from ``_known_event_ids`` so a later poll can still deliver them.
-        # The set belongs to the coordinator and therefore survives a reload of
-        # only this platform; a fresh setup keeps whatever is already there as
-        # baseline.
-        self._pending_event_ids = _pending_event_ids(coordinator)
-        self._known_event_ids = (
+        # Entries whose attribution is not decidable yet, and every ID already
+        # decided (delivered or dropped). Both sets belong to the coordinator so
+        # a reload of only this platform neither replays nor forgets them. A
+        # fresh setup still keeps whatever is already there as baseline.
+        self._pending_event_ids = _event_ids(coordinator, "pending_event_ids")
+        self._known_event_ids = _event_ids(coordinator, "known_event_ids")
+        self._known_event_ids.update(
             self._notification_ids() - self._pending_event_ids
         )
 

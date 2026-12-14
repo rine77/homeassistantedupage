@@ -283,6 +283,29 @@ async def test_deferred_homework_survives_event_platform_reload(
     assert len(bus) == 1
 
 
+async def test_delivered_homework_is_not_repeated_after_a_platform_reload(
+    hass: HomeAssistant, coordinator
+):
+    """A delivered task that is briefly absent during a reload stays consumed."""
+    _entity_id, _device_id, bus = await _setup_events(hass, coordinator)
+    task = homework(403, STUDENT_NAME, "Already delivered task")
+
+    _publish(coordinator, [task])
+    await hass.async_block_till_done()
+    assert len(bus) == 1
+
+    _publish(coordinator, [])
+    await hass.async_block_till_done()
+    await _reload_event_platform(hass)
+
+    _publish(coordinator, [task])
+    await hass.async_block_till_done()
+    _publish(coordinator, [task])
+    await hass.async_block_till_done()
+
+    assert len(bus) == 1, "a delivered task must not be delivered again"
+
+
 async def test_setup_baseline_stays_silent_across_event_platform_reload(
     hass: HomeAssistant, coordinator
 ):

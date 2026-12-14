@@ -11,7 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .assignment_helpers import event_recipient
+from .assignment_helpers import (
+    EVENT_NO_MATCH,
+    EVENT_UNKNOWN,
+    event_match_status,
+    event_recipient,
+)
 from .const import CONF_STUDENT_ID, CONF_STUDENT_NAME, DOMAIN
 from .entity_helpers import compact_entity_name, student_device_info
 from .grade_helpers import matching_grade
@@ -107,6 +112,9 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
             self._student_id, self._student_name
         )
         self._known_event_ids = self._notification_ids()
+        # Entries whose attribution is not decidable yet. They are deliberately
+        # absent from ``_known_event_ids`` so a later poll can still deliver them.
+        self._pending_event_ids: set[int] = set()
 
     def _device_id(self) -> str | None:
         """Return the Home Assistant device ID for this student."""
@@ -212,6 +220,8 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         """Emit supported notifications that appeared since the last update."""
         notifications = self._notifications()
         current_ids = self._notification_ids()
+        student_data = (self.coordinator.data or {}).get("student") or {}
+        student_class_names = student_data.get("class_names") or []
         event_triggered = False
 
         # EduPage returns the newest notifications first. Trigger older new
@@ -222,6 +232,23 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
                 continue
             raw_type = _event_type_value(event)
             mapped_type = _TYPE_MAP.get(raw_type)
+            if raw_type == "homework":
+                status = event_match_status(
+                    event,
+                    self._student_id,
+                    self._student_name,
+                    student_class_names,
+                )
+                if status == EVENT_UNKNOWN:
+                    # The recipient may belong to this child's class, but class
+                    # metadata is not available yet. Hold the entry back: it is
+                    # neither delivered nor consumed, so a later poll can still
+                    # deliver it exactly once.
+                    self._pending_event_ids.add(event_id)
+                    continue
+                self._pending_event_ids.discard(event_id)
+                if status == EVENT_NO_MATCH:
+                    mapped_type = None
             if raw_type in NOTE_TYPES and not note_matches_student(
                 event, self._student_id, self._student_name
             ):
@@ -245,6 +272,7 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
                 self.async_write_ha_state()
                 event_triggered = True
 
-        self._known_event_ids.update(current_ids)
+        self._pending_event_ids.intersection_update(current_ids)
+        self._known_event_ids.update(current_ids - self._pending_event_ids)
         if not event_triggered:
             self.async_write_ha_state()

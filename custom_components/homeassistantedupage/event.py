@@ -226,10 +226,18 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
 
         # EduPage returns the newest notifications first. Trigger older new
         # entries first so multiple events from one poll remain chronological.
+        handled_ids: set[int] = set()
         for event in reversed(notifications):
             event_id = getattr(event, "event_id", None)
-            if event_id is None or event_id in self._known_event_ids:
+            if (
+                event_id is None
+                or event_id in self._known_event_ids
+                or event_id in handled_ids
+            ):
                 continue
+            # A poll can repeat the same timeline row. Decide each event ID at
+            # most once per poll so it is published at most once.
+            handled_ids.add(event_id)
             raw_type = _event_type_value(event)
             mapped_type = _TYPE_MAP.get(raw_type)
             if raw_type == "homework":

@@ -208,6 +208,43 @@ async def test_unrelated_task_is_not_reserved_for_later_delivery(
     assert bus == []
 
 
+async def test_duplicate_entries_in_one_poll_publish_the_task_once(
+    hass: HomeAssistant, coordinator
+):
+    """A repeated timeline row for one event ID is delivered only once."""
+    _entity_id, device_id, bus = await _setup_events(hass, coordinator)
+    task = homework(301, STUDENT_NAME, "Repeated task")
+
+    _publish(coordinator, [task, task])
+    await hass.async_block_till_done()
+
+    payloads = [event.data for event in bus]
+    assert len(payloads) == 1
+    assert payloads[0]["device_id"] == device_id
+
+
+async def test_duplicate_entries_do_not_double_the_deferred_delivery(
+    hass: HomeAssistant, coordinator
+):
+    """A duplicated row in the recovery poll still delivers the task once."""
+    _entity_id, device_id, bus = await _setup_events(hass, coordinator)
+    task = homework(302, "4b · Maths", "Deferred repeated task")
+    coordinator.data["student"]["class_names"] = []
+
+    _publish(coordinator, [task, task])
+    await hass.async_block_till_done()
+    assert bus == []
+
+    coordinator.data["student"]["class_names"] = ["4b"]
+    _publish(coordinator, [task, task])
+    await hass.async_block_till_done()
+
+    payloads = [event.data for event in bus]
+    assert len(payloads) == 1, "the deferred ID must be delivered exactly once"
+    assert payloads[0]["device_id"] == device_id
+    assert payloads[0]["text"] == "Deferred repeated task"
+
+
 async def test_notifications_present_at_setup_are_not_replayed(
     hass: HomeAssistant, coordinator
 ):

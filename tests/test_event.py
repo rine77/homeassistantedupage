@@ -34,7 +34,7 @@ def coordinator(hass: HomeAssistant):
         config_entry=None,
     )
     coord.data = {
-        "student": {"id": 1, "name": "Max Example"},
+        "student": {"id": 1, "name": "Max Example", "class_names": ["4b"]},
         "grades": [],
         "notifications": [],
         "subjects": [SimpleNamespace(subject_id=1, name="Maths")],
@@ -98,6 +98,66 @@ def test_new_supported_notifications_are_triggered_oldest_first(coordinator):
         EVENT_NEW_HOMEWORK,
         EVENT_NEW_EXAM,
     ]
+
+
+@pytest.mark.parametrize(
+    "recipient,expected",
+    [
+        ("Max Example", True),
+        ("4b", True),
+        ("4b · Maths", True),
+        ("Anna Example", False),
+        ("05A", False),
+        (None, True),
+        ("Whole school", True),
+    ],
+    ids=[
+        "own-child",
+        "own-class",
+        "own-group",
+        "sibling",
+        "other-class",
+        "missing",
+        "school-wide",
+    ],
+)
+def test_homework_events_respect_student_recipient(
+    coordinator, recipient, expected
+):
+    """Sibling assignments are filtered without changing own/group events."""
+    entity = _entity(coordinator)
+    triggered = []
+    entity._trigger_event = lambda event_type, data: triggered.append(
+        (event_type, data)
+    )
+    entity.async_write_ha_state = lambda: None
+    coordinator.data["notifications"] = [
+        _event(40, "homework", recipient=recipient)
+    ]
+
+    entity._handle_coordinator_update()
+
+    assert [event_type for event_type, _data in triggered] == (
+        [EVENT_NEW_HOMEWORK] if expected else []
+    )
+
+
+def test_ambiguous_homework_group_without_class_is_not_triggered(coordinator):
+    """An unverified group recipient is not enough to trigger automation."""
+    entity = _entity(coordinator)
+    triggered = []
+    entity._trigger_event = lambda event_type, data: triggered.append(
+        (event_type, data)
+    )
+    entity.async_write_ha_state = lambda: None
+    coordinator.data["student"]["class_names"] = []
+    coordinator.data["notifications"] = [
+        _event(41, "homework", recipient="Anna Example - 5a")
+    ]
+
+    entity._handle_coordinator_update()
+
+    assert triggered == []
 
 
 def test_unsupported_notifications_are_not_triggered_or_retried(coordinator):

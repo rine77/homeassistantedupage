@@ -11,7 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .assignment_helpers import event_recipient
+from .assignment_helpers import (
+    EVENT_NO_MATCH,
+    EVENT_UNKNOWN,
+    event_match_status,
+    event_recipient,
+)
 from .const import CONF_STUDENT_ID, CONF_STUDENT_NAME, DOMAIN
 from .entity_helpers import compact_entity_name, student_device_info
 from .grade_helpers import matching_grade
@@ -91,6 +96,21 @@ def _serialize_value(value: Any) -> Any:
     return str(value)
 
 
+def _event_ids(coordinator, attribute: str) -> set[int]:
+    """Return a per-entry event-ID set stored on the coordinator.
+
+    Keeping the sets on the coordinator makes them survive an unload and setup
+    of only the event platform: a deferred delivery therefore stays pending and
+    an already delivered event stays consumed. They are deliberately not
+    persisted, so entries present at a fresh setup remain baseline and silent.
+    """
+    ids = getattr(coordinator, attribute, None)
+    if ids is None:
+        ids = set()
+        setattr(coordinator, attribute, ids)
+    return ids
+
+
 class EduPageEventEntity(CoordinatorEntity, EventEntity):
     """Emit Home Assistant events for new EduPage timeline entries."""
 
@@ -106,7 +126,15 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         self._attr_device_info = student_device_info(
             self._student_id, self._student_name
         )
-        self._known_event_ids = self._notification_ids()
+        # Entries whose attribution is not decidable yet, and every ID already
+        # decided (delivered or dropped). Both sets belong to the coordinator so
+        # a reload of only this platform neither replays nor forgets them. A
+        # fresh setup still keeps whatever is already there as baseline.
+        self._pending_event_ids = _event_ids(coordinator, "pending_event_ids")
+        self._known_event_ids = _event_ids(coordinator, "known_event_ids")
+        self._known_event_ids.update(
+            self._notification_ids() - self._pending_event_ids
+        )
 
     def _device_id(self) -> str | None:
         """Return the Home Assistant device ID for this student."""
@@ -212,16 +240,43 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         """Emit supported notifications that appeared since the last update."""
         notifications = self._notifications()
         current_ids = self._notification_ids()
+        student_data = (self.coordinator.data or {}).get("student") or {}
+        student_class_names = student_data.get("class_names") or []
         event_triggered = False
 
         # EduPage returns the newest notifications first. Trigger older new
         # entries first so multiple events from one poll remain chronological.
+        handled_ids: set[int] = set()
         for event in reversed(notifications):
             event_id = getattr(event, "event_id", None)
-            if event_id is None or event_id in self._known_event_ids:
+            if (
+                event_id is None
+                or event_id in self._known_event_ids
+                or event_id in handled_ids
+            ):
                 continue
+            # A poll can repeat the same timeline row. Decide each event ID at
+            # most once per poll so it is published at most once.
+            handled_ids.add(event_id)
             raw_type = _event_type_value(event)
             mapped_type = _TYPE_MAP.get(raw_type)
+            if raw_type == "homework":
+                status = event_match_status(
+                    event,
+                    self._student_id,
+                    self._student_name,
+                    student_class_names,
+                )
+                if status == EVENT_UNKNOWN:
+                    # The recipient may belong to this child's class, but class
+                    # metadata is not available yet. Hold the entry back: it is
+                    # neither delivered nor consumed, so a later poll can still
+                    # deliver it exactly once.
+                    self._pending_event_ids.add(event_id)
+                    continue
+                self._pending_event_ids.discard(event_id)
+                if status == EVENT_NO_MATCH:
+                    mapped_type = None
             if raw_type in NOTE_TYPES and not note_matches_student(
                 event, self._student_id, self._student_name
             ):
@@ -245,6 +300,7 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
                 self.async_write_ha_state()
                 event_triggered = True
 
-        self._known_event_ids.update(current_ids)
+        self._pending_event_ids.intersection_update(current_ids)
+        self._known_event_ids.update(current_ids - self._pending_event_ids)
         if not event_triggered:
             self.async_write_ha_state()

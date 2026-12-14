@@ -96,6 +96,20 @@ def _serialize_value(value: Any) -> Any:
     return str(value)
 
 
+def _pending_event_ids(coordinator) -> set[int]:
+    """Return the per-entry set of held-back event IDs.
+
+    The set lives on the coordinator so that it survives an unload and setup of
+    only the event platform. It is deliberately not persisted: an entry that is
+    already present again at a fresh setup stays silent.
+    """
+    pending = getattr(coordinator, "pending_event_ids", None)
+    if pending is None:
+        pending = set()
+        setattr(coordinator, "pending_event_ids", pending)
+    return pending
+
+
 class EduPageEventEntity(CoordinatorEntity, EventEntity):
     """Emit Home Assistant events for new EduPage timeline entries."""
 
@@ -111,10 +125,15 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         self._attr_device_info = student_device_info(
             self._student_id, self._student_name
         )
-        self._known_event_ids = self._notification_ids()
         # Entries whose attribution is not decidable yet. They are deliberately
         # absent from ``_known_event_ids`` so a later poll can still deliver them.
-        self._pending_event_ids: set[int] = set()
+        # The set belongs to the coordinator and therefore survives a reload of
+        # only this platform; a fresh setup keeps whatever is already there as
+        # baseline.
+        self._pending_event_ids = _pending_event_ids(coordinator)
+        self._known_event_ids = (
+            self._notification_ids() - self._pending_event_ids
+        )
 
     def _device_id(self) -> str | None:
         """Return the Home Assistant device ID for this student."""

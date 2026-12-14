@@ -245,6 +245,61 @@ async def test_duplicate_entries_do_not_double_the_deferred_delivery(
     assert payloads[0]["text"] == "Deferred repeated task"
 
 
+async def _reload_event_platform(hass: HomeAssistant) -> None:
+    """Unload and set up only the event platform for the same config entry."""
+    entry = next(e for e in hass.config_entries.async_entries(DOMAIN))
+    assert await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+    await hass.async_block_till_done()
+    assert await hass.data[DATA_COMPONENT].async_setup_entry(entry)
+    await hass.async_block_till_done()
+
+
+async def test_deferred_homework_survives_event_platform_reload(
+    hass: HomeAssistant, coordinator
+):
+    """A task held back before a platform reload still fires once afterwards."""
+    _entity_id, device_id, bus = await _setup_events(hass, coordinator)
+    task = homework(401, "4b · Maths", "Pending before reload")
+    coordinator.data["student"]["class_names"] = []
+
+    _publish(coordinator, [task])
+    await hass.async_block_till_done()
+    assert bus == []
+
+    await _reload_event_platform(hass)
+    assert bus == [], "a reload must not replay the held-back task"
+
+    coordinator.data["student"]["class_names"] = ["4b"]
+    _publish(coordinator, [task])
+    await hass.async_block_till_done()
+
+    payloads = [event.data for event in bus]
+    assert len(payloads) == 1, "the held-back task must survive the reload"
+    assert payloads[0]["device_id"] == device_id
+    assert payloads[0]["text"] == "Pending before reload"
+
+    _publish(coordinator, [task])
+    await hass.async_block_till_done()
+    assert len(bus) == 1
+
+
+async def test_setup_baseline_stays_silent_across_event_platform_reload(
+    hass: HomeAssistant, coordinator
+):
+    """History present at the first setup is never delivered, even after reload."""
+    coordinator.data["notifications"] = [
+        homework(402, "4b · Maths", "Historic task")
+    ]
+
+    _entity_id, _device_id, bus = await _setup_events(hass, coordinator)
+    await _reload_event_platform(hass)
+
+    _publish(coordinator, [homework(402, "4b · Maths", "Historic task")])
+    await hass.async_block_till_done()
+
+    assert bus == []
+
+
 async def test_notifications_present_at_setup_are_not_replayed(
     hass: HomeAssistant, coordinator
 ):

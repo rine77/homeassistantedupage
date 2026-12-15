@@ -1,5 +1,6 @@
 import logging
 import asyncio
+import hashlib
 from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -43,6 +44,57 @@ def _class_ids_match(first, second) -> bool:
         return abs(int(first)) == abs(int(second))
     except (TypeError, ValueError):
         return str(first) == str(second)
+
+
+def _session_context_lock(hass: HomeAssistant, sessionid: str) -> asyncio.Lock:
+    """Share one in-process context lock across entries using the same session."""
+    lock_key = hashlib.sha256(sessionid.encode("utf-8")).hexdigest()
+    locks = hass.data.setdefault(f"_{DOMAIN}_session_context_locks", {})
+    return locks.setdefault(lock_key, asyncio.Lock())
+
+
+def _consume_background_operation(task: asyncio.Task) -> None:
+    """Retrieve and minimally report errors after a caller was cancelled."""
+    if task.cancelled():
+        return
+    if (error := task.exception()) is not None:
+        _LOGGER.warning(
+            "EDUPAGE session operation failed after cancellation: %s",
+            type(error).__name__,
+        )
+
+
+async def _run_session_context_operation(lock, operation):
+    """Run an operation while retaining its session lock through completion."""
+    async with lock:
+        return await operation()
+
+
+async def _start_session_context_operation(lock, operation, on_cancel=None):
+    """Shield a locked session operation from caller cancellation.
+
+    The caller still receives cancellation promptly, but the detached operation
+    keeps the shared lock until any running SDK executor work has completed.
+    """
+    operation_task = asyncio.create_task(
+        _run_session_context_operation(lock, operation)
+    )
+    try:
+        return await asyncio.shield(operation_task)
+    except asyncio.CancelledError:
+        if on_cancel is not None:
+            on_cancel()
+        operation_task.add_done_callback(_consume_background_operation)
+        raise
+
+
+async def _select_coordinator_context(hass: HomeAssistant, coordinator) -> None:
+    """Re-establish the coordinator's configured identity before service calls."""
+    await hass.async_add_executor_job(
+        coordinator.edupage._select_student_context,
+        coordinator.student_id,
+        coordinator.subdomain,
+    )
 
 
 async def _collect_data(edupage, student, student_name):
@@ -302,11 +354,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     student_id = entry.data[CONF_STUDENT_ID]
     stored_student_name = entry.data.get(CONF_STUDENT_NAME)
     edupage = Edupage(hass=hass, sessionid=phpsessid)
+    session_context_lock = _session_context_lock(hass, phpsessid)
     coordinator = None
 
     try:
-        # Session-only: loads the stored PHPSESSID, never prompts for 2FA again.
-        await edupage.login(username, subdomain, phpsessid)
+        # Session reload and every scoped read share a lock with sibling entries.
+        async def initial_login():
+            await edupage.login(username, subdomain, phpsessid)
+
+        await _start_session_context_operation(session_context_lock, initial_login)
         _LOGGER.debug("INIT login_success (session reloaded)")
     except EdupageSessionExpired as e:
         _LOGGER.error("INIT stored session invalid/expired: %s", e)
@@ -319,42 +375,53 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
 
     fetch_lock = asyncio.Lock()
+    fetch_cancelled = asyncio.Event()
+
+    async def fetch_in_session_context():
+        if fetch_cancelled.is_set():
+            return None
+        try:
+            await edupage.login(username, subdomain, phpsessid)
+            if fetch_cancelled.is_set():
+                return None
+            student = await hass.async_add_executor_job(
+                edupage._select_student_context, student_id, subdomain
+            )
+            if fetch_cancelled.is_set():
+                return None
+            student_name = (
+                student.name
+                or stored_student_name
+                or str(student.person_id)
+            )
+            return await _collect_data(edupage, student, student_name)
+
+        except EdupageSessionExpired as e:
+            if fetch_cancelled.is_set():
+                return None
+            _LOGGER.error("INIT session expired during update: %s", e)
+            entry.async_start_reauth(
+                hass, context={"title_placeholders": {"name": entry.title}}
+            )
+            raise UpdateFailed("EduPage session expired") from e
+        except Exception as e:
+            if fetch_cancelled.is_set():
+                return None
+            _LOGGER.error("INIT Failed: %s", e)
+            if isinstance(e, UpdateFailed):
+                raise
+            raise UpdateFailed("EduPage update failed") from e
 
     async def fetch_data():
-        """Fetch timetable, canteen and notification data for the student."""
+        """Fetch all integration data in the verified student's context."""
         _LOGGER.debug("INIT called fetch_data")
 
         async with fetch_lock:
-            try:
-                await edupage.login(username, subdomain, phpsessid)
-
-                students = await edupage.get_students()
-                student = None
-                if students:
-                    student = next(
-                        (s for s in students if s.person_id == student_id), None
-                    )
-                if student is None:
-                    _LOGGER.error(
-                        "INIT No matching student found with ID: %s", student_id
-                    )
-                    raise UpdateFailed("Selected EduPage student was not found")
-
-                student_name = student.name or stored_student_name or str(student.person_id)
-
-                return await _collect_data(edupage, student, student_name)
-
-            except EdupageSessionExpired as e:
-                _LOGGER.error("INIT session expired during update: %s", e)
-                entry.async_start_reauth(
-                    hass, context={"title_placeholders": {"name": entry.title}}
-                )
-                raise UpdateFailed("EduPage session expired") from e
-            except Exception as e:
-                _LOGGER.error("INIT Failed: %s", e)
-                if isinstance(e, UpdateFailed):
-                    raise
-                raise UpdateFailed("EduPage update failed") from e
+            return await _start_session_context_operation(
+                session_context_lock,
+                fetch_in_session_context,
+                on_cancel=fetch_cancelled.set,
+            )
 
     coordinator = DataUpdateCoordinator(
         hass,
@@ -366,6 +433,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.edupage = edupage
     coordinator.fetch_lock = fetch_lock
+    setattr(coordinator, "session_context_lock", session_context_lock)
+    setattr(coordinator, "student_id", student_id)
+    setattr(coordinator, "subdomain", subdomain)
 
     try:
         hass.data[DOMAIN][entry.entry_id] = coordinator
@@ -480,15 +550,43 @@ async def _setup_services(hass: HomeAssistant):
         coordinator = _resolve_coordinator(hass, call)
         meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
         number = call.data.get("number")
-        async with coordinator.fetch_lock:
+        operation_cancelled = asyncio.Event()
+
+        async def choose_in_context():
+            if operation_cancelled.is_set():
+                return
+            await _select_coordinator_context(hass, coordinator)
+            if operation_cancelled.is_set():
+                return
             await coordinator.edupage.choose_meal(meal, number)
+
+        async with coordinator.fetch_lock:
+            await _start_session_context_operation(
+                coordinator.session_context_lock,
+                choose_in_context,
+                on_cancel=operation_cancelled.set,
+            )
         await coordinator.async_request_refresh()
 
     async def async_sign_off_meal(call: ServiceCall):
         coordinator = _resolve_coordinator(hass, call)
         meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
-        async with coordinator.fetch_lock:
+        operation_cancelled = asyncio.Event()
+
+        async def sign_off_in_context():
+            if operation_cancelled.is_set():
+                return
+            await _select_coordinator_context(hass, coordinator)
+            if operation_cancelled.is_set():
+                return
             await coordinator.edupage.sign_off_meal(meal)
+
+        async with coordinator.fetch_lock:
+            await _start_session_context_operation(
+                coordinator.session_context_lock,
+                sign_off_in_context,
+                on_cancel=operation_cancelled.set,
+            )
         await coordinator.async_request_refresh()
 
     async def async_rate_meal(call: ServiceCall):
@@ -501,8 +599,22 @@ async def _setup_services(hass: HomeAssistant):
             )
         quantity = call.data.get("quantity")
         quality = call.data.get("quality")
-        async with coordinator.fetch_lock:
+        operation_cancelled = asyncio.Event()
+
+        async def rate_in_context():
+            if operation_cancelled.is_set():
+                return
+            await _select_coordinator_context(hass, coordinator)
+            if operation_cancelled.is_set():
+                return
             await coordinator.edupage.rate_meal(menu.rating, quantity, quality)
+
+        async with coordinator.fetch_lock:
+            await _start_session_context_operation(
+                coordinator.session_context_lock,
+                rate_in_context,
+                on_cancel=operation_cancelled.set,
+            )
         await coordinator.async_request_refresh()
 
     async def async_send_message(call: ServiceCall):
@@ -513,8 +625,22 @@ async def _setup_services(hass: HomeAssistant):
             recipients_raw = [r.strip() for r in recipients_raw.split(",") if r.strip()]
         if not recipients_raw:
             raise vol.Invalid("At least one recipient is required")
-        async with coordinator.fetch_lock:
+        operation_cancelled = asyncio.Event()
+
+        async def send_message_in_context():
+            if operation_cancelled.is_set():
+                return
+            await _select_coordinator_context(hass, coordinator)
+            if operation_cancelled.is_set():
+                return
             await coordinator.edupage.send_message(recipients_raw, body)
+
+        async with coordinator.fetch_lock:
+            await _start_session_context_operation(
+                coordinator.session_context_lock,
+                send_message_in_context,
+                on_cancel=operation_cancelled.set,
+            )
 
     entry_opt = {vol.Optional("entry_id"): cv.string}
 

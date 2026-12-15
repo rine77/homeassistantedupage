@@ -120,8 +120,8 @@ async def test_get_timetable_uses_direct_result_when_permitted():
     api.switch_to_parent.assert_not_called()
 
 
-async def test_get_timetable_retries_in_selected_child_context():
-    """A permission rejection falls back to the parent child-switch flow."""
+async def test_get_timetable_retries_in_preselected_child_context():
+    """Permission fallback reads using the coordinator's selected child."""
     api = MagicMock()
     student = MagicMock()
     api.get_timetable.side_effect = InsufficientPermissionsException(
@@ -132,13 +132,14 @@ async def test_get_timetable_retries_in_selected_child_context():
     result = await _wrapper(api).get_timetable(student, "2026-09-24")
 
     assert result == ["child lesson"]
-    api.switch_to_child.assert_called_once_with(student)
+    api.get_timetable.assert_called_once_with(student, "2026-09-24")
     api.get_my_timetable.assert_called_once_with("2026-09-24")
-    api.switch_to_parent.assert_called_once_with()
+    api.switch_to_child.assert_not_called()
+    api.switch_to_parent.assert_not_called()
 
 
-async def test_get_timetable_restores_parent_context_when_fallback_fails():
-    """The parent context is restored even if the child request fails."""
+async def test_get_timetable_fallback_failure_keeps_selected_context():
+    """A failed fallback does not try to restore the removed parent context."""
     api = MagicMock()
     student = MagicMock()
     api.get_timetable.side_effect = InsufficientPermissionsException(
@@ -149,8 +150,8 @@ async def test_get_timetable_restores_parent_context_when_fallback_fails():
     with pytest.raises(UpdateFailed, match="child request failed"):
         await _wrapper(api).get_timetable(student, "2026-09-24")
 
-    api.switch_to_child.assert_called_once_with(student)
-    api.switch_to_parent.assert_called_once_with()
+    api.switch_to_child.assert_not_called()
+    api.switch_to_parent.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

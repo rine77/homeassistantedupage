@@ -156,27 +156,26 @@ async def test_get_meals_other_errors_still_surface(hass: HomeAssistant):
 # ---------------------------------------------------------------------------
 
 
-async def test_timetable_selects_a_child_before_the_fallback(hass: HomeAssistant):
-    """0.13.3 refuses a parent timetable unless a child is selected first.
-
-    The wrapper only reaches `get_my_timetable` after `switch_to_child`, so the
-    new MissingDataException is never triggered.
-    """
+async def test_timetable_fallback_uses_the_preselected_child_context(
+    hass: HomeAssistant,
+):
+    """The coordinator selects the child before the fallback read."""
     api = MagicMock()
     api.get_timetable.side_effect = InsufficientPermissionsException("no")
     api.get_my_timetable.return_value = "timetable"
 
-    student = MagicMock()
-    result = _wrapper(hass, api)._get_timetable(student, DAY)
+    result = _wrapper(hass, api)._get_timetable(MagicMock(), DAY)
 
-    api.switch_to_child.assert_called_once_with(student)
     api.get_my_timetable.assert_called_once_with(DAY)
-    api.switch_to_parent.assert_called_once_with()
+    api.switch_to_child.assert_not_called()
+    api.switch_to_parent.assert_not_called()
     assert result == "timetable"
 
 
-async def test_timetable_switches_back_even_when_the_retry_fails(hass: HomeAssistant):
-    """The selected-child context is never left behind on failure."""
+async def test_timetable_fallback_failure_keeps_the_selected_context(
+    hass: HomeAssistant,
+):
+    """A failed fallback does not use the removed parent-switch method."""
     api = MagicMock()
     api.get_timetable.side_effect = InsufficientPermissionsException("no")
     api.get_my_timetable.side_effect = ValueError("boom")
@@ -184,7 +183,8 @@ async def test_timetable_switches_back_even_when_the_retry_fails(hass: HomeAssis
     with pytest.raises(ValueError):
         _wrapper(hass, api)._get_timetable(MagicMock(), DAY)
 
-    api.switch_to_parent.assert_called_once_with()
+    api.switch_to_child.assert_not_called()
+    api.switch_to_parent.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

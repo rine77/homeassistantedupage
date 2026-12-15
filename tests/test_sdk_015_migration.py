@@ -1957,6 +1957,15 @@ async def test_refresh_stays_bound_to_the_configured_school(hass, monkeypatch):
             await coordinator.async_shutdown()
 
 
+
+def _mark_loaded(hass, entry):
+    """Pretend the entry is fully set up (state LOADED)."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    entry._async_set_state(hass, ConfigEntryState.LOADED, None)
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace()
+    return entry
+
 def _rotation_entry(
     hass, entry_id, session_id, subdomain=SCHOOL, username="synthetic-parent"
 ):
@@ -2087,11 +2096,7 @@ async def test_session_update_does_not_reload_the_entry(hass, monkeypatch):
     ):
         await hass.config_entries.async_add(entry)
 
-    # A loaded entry with a registered update listener.
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace()
-    hass.data.setdefault("_homeassistantedupage_listening_entries", set()).add(
-        entry.entry_id
-    )
+    _mark_loaded(hass, entry)
     integration._store_session_id(hass, entry, "rotated-session")
     await integration._async_update_listener(hass, entry)
     assert reloads == [], "an internal session update reloaded the entry"
@@ -2267,6 +2272,7 @@ async def test_real_config_change_after_initial_rotation_still_reloads(
     ):
         await hass.config_entries.async_add(entry)
 
+    _mark_loaded(hass, entry)
     # Setup-time update: no listener registered yet, so no marker is left.
     integration._store_session_id(hass, entry, "rotated-session", suppress=False)
 
@@ -2358,6 +2364,7 @@ async def test_option_change_before_the_listener_runs_still_reloads(hass, monkey
     ):
         await hass.config_entries.async_add(entry)
 
+    _mark_loaded(hass, entry)
     # Internal cookie update records a marker ...
     integration._store_session_id(hass, entry, "rotated-session")
     # ... but the user changes options before the listener is executed.
@@ -2394,10 +2401,7 @@ async def test_cookie_marker_does_not_survive_an_unloaded_entry(hass, monkeypatc
     assert not hass.data.get(f"_{DOMAIN}_suppress_reload")
 
     # Now it gets loaded and a real configuration change arrives.
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace()
-    hass.data.setdefault("_homeassistantedupage_listening_entries", set()).add(
-        entry.entry_id
-    )
+    _mark_loaded(hass, entry)
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, CONF_SUBDOMAIN: "other-school"}
     )
@@ -2449,6 +2453,10 @@ async def test_rotation_on_the_first_refresh_leaves_no_marker(hass, monkeypatch)
         ):
             await hass.config_entries.async_add(entry)
 
+        # During setup the entry is not loaded yet.
+        from homeassistant.config_entries import ConfigEntryState
+
+        entry._async_set_state(hass, ConfigEntryState.SETUP_IN_PROGRESS, None)
         assert await integration.async_setup_entry(hass, entry) is True
         coordinator = hass.data[DOMAIN][entry.entry_id]
 
@@ -2458,8 +2466,9 @@ async def test_rotation_on_the_first_refresh_leaves_no_marker(hass, monkeypatch)
             "a marker survived the setup-time rotation"
         )
 
-        # A real options change after setup must still be processed (the
-        # registered listener fires on its own).
+        # After setup the entry is loaded; a real options change must still be
+        # processed by the registered listener.
+        entry._async_set_state(hass, ConfigEntryState.LOADED, None)
         reloads.clear()
         hass.config_entries.async_update_entry(entry, options={"subject_ids": ["1"]})
         await hass.async_block_till_done()
@@ -2467,3 +2476,69 @@ async def test_rotation_on_the_first_refresh_leaves_no_marker(hass, monkeypatch)
     finally:
         if coordinator is not None:
             await coordinator.async_shutdown()
+
+
+async def test_delayed_listener_does_not_reload_an_unloaded_entry(hass, monkeypatch):
+    """A scheduled update listener must not restart an entry that was unloaded."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    from custom_components import homeassistantedupage as integration
+
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_forward_entry_unload",
+        AsyncMock(return_value=True),
+    )
+
+    entry = _rotation_entry(hass, "delayed-listener", "old-session")
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+
+    _mark_loaded(hass, entry)
+
+    # The internal cookie update schedules the real listener ...
+    integration._store_session_id(hass, entry, "rotated-session")
+    # ... then the entry is unloaded before that listener runs.
+    assert await integration.async_unload_entry(hass, entry) is True
+    # Home Assistant marks the entry as not loaded after a successful unload.
+    entry._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)
+
+    # The listener from the now finished registration runs anyway.
+    await integration._async_update_listener(hass, entry)
+
+    assert reloads == [], "the delayed listener reloaded an unloaded entry"
+    assert entry.state is not ConfigEntryState.LOADED
+    assert not hass.data.get(f"_{DOMAIN}_suppress_reload")
+
+
+async def test_reauth_reload_still_works_for_a_loaded_entry(hass, monkeypatch):
+    """Counter-probe: the regular reauth-driven reload is untouched."""
+    from custom_components import homeassistantedupage as integration
+
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    entry = _rotation_entry(hass, "reauth-reload", "old-session")
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+    _mark_loaded(hass, entry)
+
+    # No marker involved: a plain reload (as the reauth path performs it).
+    await integration._async_update_listener(hass, entry)
+    assert reloads == [entry.entry_id]

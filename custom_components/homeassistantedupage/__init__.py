@@ -3,7 +3,7 @@ import asyncio
 import hashlib
 from datetime import datetime, timedelta
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import (
@@ -326,11 +326,10 @@ def _store_session_id(
     other keys), so the listener only skips *this* change and never masks a
     later real configuration change.
     """
-    listeners = hass.data.get(f"_{DOMAIN}_listening_entries") or set()
-    if suppress and target.entry_id in listeners:
-        # Only an entry with a registered update listener can consume the
-        # marker. "Entry is loaded" is not enough: the coordinator is stored
-        # before the first refresh, the listener is registered afterwards.
+    loaded = hass.config_entries.async_get_entry(target.entry_id)
+    if suppress and loaded is not None and loaded.state is ConfigEntryState.LOADED:
+        # Only a loaded entry has a listener that can consume the marker. A
+        # setup-time update (state SETUP_IN_PROGRESS) must not leave one.
         rest = {
             key: value
             for key, value in target.data.items()
@@ -352,6 +351,13 @@ async def _async_update_listener(
 ) -> None:
     """Reload the config entry when its options change."""
     suppressed = hass.data.get(f"_{DOMAIN}_suppress_reload") or {}
+    current = hass.config_entries.async_get_entry(entry.entry_id)
+    if current is None or current.state is not ConfigEntryState.LOADED:
+        # The listener was scheduled before the entry was unloaded: it belongs
+        # to a registration that no longer exists and must not start the entry.
+        suppressed.pop(entry.entry_id, None)
+        _LOGGER.debug("INIT entry no longer loaded; ignoring the update")
+        return
     marker = suppressed.get(entry.entry_id)
     if marker is not None:
         # Only the recorded internal change is skipped. Anything else (or a
@@ -575,7 +581,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _setup_services(hass)
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    hass.data.setdefault(f"_{DOMAIN}_listening_entries", set()).add(entry.entry_id)
 
     return True
 
@@ -834,9 +839,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         suppressed = hass.data.get(f"_{DOMAIN}_suppress_reload")
         if suppressed is not None:
             suppressed.pop(entry.entry_id, None)
-        listening = hass.data.get(f"_{DOMAIN}_listening_entries")
-        if listening is not None:
-            listening.discard(entry.entry_id)
+
 
     return unload_ok
 

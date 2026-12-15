@@ -295,11 +295,19 @@ async def test_options_flow_allows_empty_selection(
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
     assert config_entry.options == {CONF_SUBJECT_IDS: []}
 
+def _mark_entry_loaded(hass, entry):
+    """The listener only acts on an entry that is fully set up."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    entry._async_set_state(hass, ConfigEntryState.LOADED, None)
+
+
 async def test_options_update_listener_reloads_entry(
         hass: HomeAssistant,
         config_entry,
 ):
     """Changing options reloads the config entry."""
+    _mark_entry_loaded(hass, config_entry)
     with patch.object(
             hass.config_entries,
             "async_reload",

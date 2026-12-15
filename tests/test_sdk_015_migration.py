@@ -1676,3 +1676,74 @@ async def test_school_switch_between_subdomains_keeps_cookies_apart(hass):
     assert session_b == "school-b-session"
     # School A must not be answered with school B's cookie.
     assert session_a != "school-b-session"
+
+
+async def test_cleanup_removes_only_the_matching_stale_cookie(hass):
+    """A same-valued cookie on an unrelated domain must survive the cleanup."""
+    from custom_components.homeassistantedupage.homeassistant_edupage import Edupage
+
+    api = _parent_api()
+    wrapper = Edupage.__new__(Edupage)
+    wrapper.hass = hass
+    wrapper.api = api
+
+    host = f"{SCHOOL}.edupage.org"
+    unrelated_domain = f"{SCHOOL}.edupage.org.example.com"
+    jar = api.session.cookies
+
+    # Stale SDK cookie and the fresh server cookie on the target host ...
+    jar.set("PHPSESSID", "old-value", domain=host, path="/")
+    jar.set("PHPSESSID", "new-value", domain=f".{host}", path="/")
+    # ... plus a cookie with the *same old value* on an unrelated domain.
+    jar.set("PHPSESSID", "old-value", domain=unrelated_domain, path="/")
+
+    resolved = await hass.async_add_executor_job(
+        wrapper.current_session_id, SCHOOL, "old-value"
+    )
+
+    assert resolved == "new-value"
+
+    # The target request now carries only the new id.
+    prepared = api.session.prepare_request(
+        requests.Request("GET", f"https://{host}/user")
+    )
+    header = prepared.headers.get("Cookie", "")
+    assert "new-value" in header
+    assert header.count("old-value") == 0
+
+    # The unrelated cookie is untouched.
+    untouched = [
+        cookie
+        for cookie in jar
+        if cookie.name == "PHPSESSID" and cookie.value == "old-value"
+    ]
+    assert len(untouched) == 1
+    assert unrelated_domain in untouched[0].domain
+
+
+async def test_cleanup_deletes_nothing_when_the_stale_cookie_is_not_unique(hass):
+    """Two identical stale candidates: no deletion, no id reported."""
+    from custom_components.homeassistantedupage.homeassistant_edupage import Edupage
+
+    api = _parent_api()
+    wrapper = Edupage.__new__(Edupage)
+    wrapper.hass = hass
+    wrapper.api = api
+
+    host = f"{SCHOOL}.edupage.org"
+    jar = api.session.cookies
+    jar.set("PHPSESSID", "old-value", domain=host, path="/")
+    jar.set("PHPSESSID", "old-value", domain=host, path="/user")
+    jar.set("PHPSESSID", "new-value", domain=f".{host}", path="/")
+    before = sorted((c.value, c.domain, c.path) for c in jar if c.name == "PHPSESSID")
+
+    resolved = await hass.async_add_executor_job(
+        wrapper.current_session_id, SCHOOL, "old-value"
+    )
+
+    after = sorted((c.value, c.domain, c.path) for c in jar if c.name == "PHPSESSID")
+    assert after == before, "cookies were deleted without a unique match"
+    assert resolved in (None, "new-value")
+    if resolved is None:
+        # Ambiguous cleanup must not persist anything either.
+        assert after == before

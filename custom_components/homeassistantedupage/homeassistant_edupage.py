@@ -78,8 +78,7 @@ class Edupage:
             return None
         if stale_id and stale_id in values:
             remaining = [value for value in values if value != stale_id]
-            if len(remaining) == 1:
-                self._drop_cookie_value(subdomain, stale_id)
+            if len(remaining) == 1 and self._drop_stale_cookie(subdomain, stale_id):
                 return remaining[0]
         _LOGGER.debug(
             "EDUPAGE %s PHPSESSID values for this school; treating it as ambiguous",
@@ -87,18 +86,37 @@ class Edupage:
         )
         return None
 
-    def _drop_cookie_value(self, subdomain, value) -> None:
-        """Remove cookies with this exact value for this school only."""
-        target = f"{subdomain}.edupage.org".casefold()
-        jar = self.api.session.cookies
-        for cookie in [
-            item
-            for item in jar
-            if item.name == "PHPSESSID"
-            and item.value == value
-            and target in (item.domain or "").casefold().lstrip(".")
-        ]:
-            jar.clear(cookie.domain, cookie.path, cookie.name)
+    def _drop_stale_cookie(self, subdomain, value) -> bool:
+        """Remove the one SDK cookie that this value and host identify.
+
+        Only an entry that is sent for the target request (same host, path a
+        prefix of the request path) and is the *only* such entry may be
+        removed. Anything unsure is left alone: a same-valued cookie on another
+        domain or path is not ours.
+        """
+        host = f"{subdomain}.edupage.org".casefold()
+        request_path = "/user"
+
+        def matches(cookie) -> bool:
+            domain = (cookie.domain or "").casefold().lstrip(".")
+            path = cookie.path or "/"
+            return (
+                cookie.name == "PHPSESSID"
+                and cookie.value == value
+                and domain == host
+                and request_path.startswith(path)
+            )
+
+        candidates = [cookie for cookie in self.api.session.cookies if matches(cookie)]
+        if len(candidates) != 1:
+            _LOGGER.debug(
+                "EDUPAGE %s stale cookie candidates for this host; not deleting",
+                len(candidates),
+            )
+            return False
+        cookie = candidates[0]
+        self.api.session.cookies.clear(cookie.domain, cookie.path, cookie.name)
+        return True
 
     def _load_session(self, subdomain, sessionid, username):
         """Reload a stored EduPage session synchronously."""

@@ -2087,6 +2087,8 @@ async def test_session_update_does_not_reload_the_entry(hass, monkeypatch):
     ):
         await hass.config_entries.async_add(entry)
 
+    # A loaded entry has a coordinator and a registered listener.
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace()
     integration._store_session_id(hass, entry, "rotated-session")
     await integration._async_update_listener(hass, entry)
     assert reloads == [], "an internal session update reloaded the entry"
@@ -2358,6 +2360,40 @@ async def test_option_change_before_the_listener_runs_still_reloads(hass, monkey
     # ... but the user changes options before the listener is executed.
     hass.config_entries.async_update_entry(
         entry, options={"subject_ids": ["1", "2"]}
+    )
+    await integration._async_update_listener(hass, entry)
+
+    assert reloads == [entry.entry_id]
+
+
+async def test_cookie_marker_does_not_survive_an_unloaded_entry(hass, monkeypatch):
+    """Forwarding a cookie to an unloaded entry must not leave a marker behind."""
+    from custom_components import homeassistantedupage as integration
+
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    entry = _rotation_entry(hass, "unloaded-marker", "old-session")
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+
+    # The entry is not loaded: no coordinator, no listener.
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+    integration._store_session_id(hass, entry, "rotated-session", suppress=True)
+    assert entry.data[CONF_PHPSESSID] == "rotated-session"
+    assert not hass.data.get(f"_{DOMAIN}_suppress_reload")
+
+    # Now it gets loaded and a real configuration change arrives.
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace()
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_SUBDOMAIN: "other-school"}
     )
     await integration._async_update_listener(hass, entry)
 

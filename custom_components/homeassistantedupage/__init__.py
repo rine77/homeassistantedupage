@@ -335,6 +335,7 @@ def _store_session_id(
         hass.data.setdefault(f"_{DOMAIN}_suppress_reload", {})[target.entry_id] = {
             "session": new_id,
             "rest": rest,
+            "options": dict(target.options),
         }
     hass.config_entries.async_update_entry(
         target, data={**target.data, CONF_PHPSESSID: new_id}
@@ -360,6 +361,7 @@ async def _async_update_listener(
         if (
             marker["session"] == entry.data.get(CONF_PHPSESSID)
             and marker["rest"] == rest
+            and marker.get("options") == dict(entry.options)
         ):
             _LOGGER.debug("INIT session update; skipping the reload")
             return
@@ -432,9 +434,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 continue
             if other.data.get(CONF_PHPSESSID) != stored:
                 continue
-            _store_session_id(
-                hass, other, current_id, suppress=suppress_reload
-            )
+            # A sibling may already be loaded and running: hand it the cookie
+            # without restarting it.
+            _store_session_id(hass, other, current_id, suppress=True)
         return current_id
 
     try:

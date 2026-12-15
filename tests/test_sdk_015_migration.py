@@ -2271,3 +2271,94 @@ async def test_real_config_change_after_initial_rotation_still_reloads(
     await integration._async_update_listener(hass, entry)
 
     assert reloads == [entry.entry_id]
+
+
+async def test_setup_rotation_does_not_reload_a_running_sibling(hass, monkeypatch):
+    """A running sibling receives the cookie without being restarted."""
+    from custom_components import homeassistantedupage as integration
+
+    class FakeWrapper:
+        rotated = False
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            return True
+
+        async def logout(self):
+            pass
+
+        def _select_student_context(self, student_id, subdomain):
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        def current_session_id(self, subdomain, stale_id=None):
+            return "rotated-session" if self.rotated else stale_id
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    entry_a = _rotation_entry(hass, "setup-rot-a", "old-session")
+    entry_b = _rotation_entry(hass, "setup-rot-b", "old-session")
+
+    coordinator_b = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            await hass.config_entries.async_add(entry_a)
+            await hass.config_entries.async_add(entry_b)
+            # B is fully set up and running (its listener is registered).
+            assert await integration.async_setup_entry(hass, entry_b) is True
+            coordinator_b = hass.data[DOMAIN][entry_b.entry_id]
+
+            # Now A is set up and rotates the shared session.
+            FakeWrapper.rotated = True
+            assert await integration.async_setup_entry(hass, entry_a) is True
+
+        assert entry_b.data[CONF_PHPSESSID] == "rotated-session"
+        assert reloads == [], "the running sibling was reloaded for a cookie only"
+    finally:
+        if coordinator_b is not None:
+            await coordinator_b.async_shutdown()
+
+
+async def test_option_change_before_the_listener_runs_still_reloads(hass, monkeypatch):
+    """A pending cookie marker must not swallow a real options change."""
+    from custom_components import homeassistantedupage as integration
+
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    entry = _rotation_entry(hass, "options-race", "old-session")
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+
+    # Internal cookie update records a marker ...
+    integration._store_session_id(hass, entry, "rotated-session")
+    # ... but the user changes options before the listener is executed.
+    hass.config_entries.async_update_entry(
+        entry, options={"subject_ids": ["1", "2"]}
+    )
+    await integration._async_update_listener(hass, entry)
+
+    assert reloads == [entry.entry_id]

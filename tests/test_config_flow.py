@@ -295,11 +295,19 @@ async def test_options_flow_allows_empty_selection(
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
     assert config_entry.options == {CONF_SUBJECT_IDS: []}
 
+def _mark_entry_loaded(hass, entry):
+    """The listener only acts on an entry that is fully set up."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    entry._async_set_state(hass, ConfigEntryState.LOADED, None)
+
+
 async def test_options_update_listener_reloads_entry(
         hass: HomeAssistant,
         config_entry,
 ):
     """Changing options reloads the config entry."""
+    _mark_entry_loaded(hass, config_entry)
     with patch.object(
             hass.config_entries,
             "async_reload",
@@ -308,3 +316,57 @@ async def test_options_update_listener_reloads_entry(
         await _async_update_listener(hass, config_entry)
 
     reload_mock.assert_awaited_once_with(config_entry.entry_id)
+
+async def test_reauth_triggered_by_entry_opens_a_form(hass: HomeAssistant, config_entry):
+    """HA's real reauth path passes the stored entry data as user input.
+
+    The stored data contains no password, so the flow must not read
+    ``user_input[CONF_PASSWORD]`` on the first step: it has to show the form.
+    """
+    from homeassistant import data_entry_flow
+
+    entry_id = config_entry.entry_id
+    hass.data.setdefault(DOMAIN, {})
+    api = _api_logged_in()
+
+    recorded = {}
+
+    def _fake_reload(self, _entry, data_updates=None, reason=None):
+        recorded["data_updates"] = data_updates
+        recorded["reason"] = reason
+        return self.async_abort(reason=reason)
+
+    with patch(
+        "custom_components.homeassistantedupage.config_flow.Edupage",
+        return_value=api,
+    ), patch(
+        "homeassistant.config_entries.ConfigFlow.async_update_reload_and_abort",
+        _fake_reload,
+    ):
+        # This is exactly what the integration does on an expired session.
+        config_entry.async_start_reauth(hass)
+        await hass.async_block_till_done()
+
+        flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        assert flows, "no reauth flow was started"
+        flow = next(
+            item
+            for item in flows
+            if item["context"].get("source") == config_entries.SOURCE_REAUTH
+        )
+        assert flow["step_id"] == "reconfigure"
+
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"],
+            user_input={
+                "username": "user",
+                "password": "pw",
+                "subdomain": "mshviezdoslavova1",
+            },
+        )
+
+    assert result["type"] is data_entry_flow.FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert recorded["data_updates"] == {CONF_PHPSESSID: "phpsess_123"}
+    # The password must never be written into the entry data.
+    assert "password" not in (recorded["data_updates"] or {})

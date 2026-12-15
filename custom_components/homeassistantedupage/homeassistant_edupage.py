@@ -1,6 +1,8 @@
 import json
 import logging
 
+import requests
+
 from edupage_api import Edupage as APIEdupage
 from edupage_api import LoginSession
 from edupage_api.exceptions import (
@@ -25,6 +27,10 @@ class EdupageSessionExpired(UpdateFailed):
     """
 
 
+class EdupageChildContextError(UpdateFailed):
+    """Raised when the configured student's server context cannot be verified."""
+
+
 class Edupage:
     """Async wrapper around the edupage-api library.
 
@@ -40,6 +46,69 @@ class Edupage:
         self.hass = hass
         self.sessionid = sessionid
         self.api = APIEdupage()
+
+    @staticmethod
+    def _sent_session_values(jar, url: str) -> list[str]:
+        """PHPSESSID values ``requests`` would send for this URL with this jar."""
+        request = requests.Request("GET", url).prepare()
+        header = requests.cookies.get_cookie_header(jar, request) or ""
+        return [
+            value
+            for part in header.split(";")
+            for name, _, value in [part.strip().partition("=")]
+            if name == "PHPSESSID" and value
+        ]
+
+    def current_session_id(self, subdomain, stale_id=None):
+        """Return the PHPSESSID this client would send - only when unambiguous.
+
+        No domain or path matching is re-implemented here: the decision is made
+        by asking ``requests`` which cookies it would send, using a copy of the
+        jar. The copy is only adopted if removing exactly one known-stale cookie
+        leaves precisely one session value.
+        """
+        url = f"https://{subdomain}.edupage.org/user"
+        jar = self.api.session.cookies
+        try:
+            values = self._sent_session_values(jar, url)
+        except Exception:  # noqa: BLE001 - malformed subdomain means "unknown"
+            return None
+
+        if len(values) == 1:
+            return values[0]
+        if not values or not stale_id or stale_id not in values:
+            return None
+
+        # Candidate removals: drop one cookie with the known stale value and see
+        # whether the resulting request carries exactly one session value.
+        resolutions: list[tuple[object, object]] = []
+        for entry in [cookie for cookie in jar if cookie.name == "PHPSESSID"]:
+            if entry.value != stale_id:
+                continue
+            trial = requests.cookies.RequestsCookieJar()
+            for cookie in jar:
+                if cookie is not entry:
+                    trial.set_cookie(cookie)
+            try:
+                remaining = self._sent_session_values(trial, url)
+            except Exception:  # noqa: BLE001
+                continue
+            if len(remaining) == 1:
+                resolutions.append((entry, remaining[0], trial))
+
+        if len(resolutions) != 1:
+            _LOGGER.debug(
+                "EDUPAGE %s possible ways to resolve the stale session; leaving it",
+                len(resolutions),
+            )
+            return None
+
+        _entry, resolved_value, trial = resolutions[0]
+        # Verify the prepared request one final time, then adopt that exact jar.
+        if self._sent_session_values(trial, url) != [resolved_value]:
+            return None
+        self.api.session.cookies = trial
+        return resolved_value
 
     def _load_session(self, subdomain, sessionid, username):
         """Reload a stored EduPage session synchronously."""
@@ -118,16 +187,9 @@ class Edupage:
         except Exception as e:  # noqa: BLE001
             raise UpdateFailed(f"EDUPAGE error updating get_grades() data from API: {e}")
 
-    def _get_text_grades(self, student):
-        """Read in the selected child's context and restore the parent."""
-        try:
-            self.api.switch_to_child(student)
-        except NotParentException:
-            return self.api.get_text_grades()
-        try:
-            return self.api.get_text_grades()
-        finally:
-            self.api.switch_to_parent()
+    def _get_text_grades(self, _student):
+        """Read text grades for the already selected and verified child."""
+        return self.api.get_text_grades()
 
     async def get_text_grades(self, student):
         """Fetch textual assessments through the official API."""
@@ -170,6 +232,112 @@ class Edupage:
                 f"EDUPAGE error updating get_user_id() data from API: {e}"
             )
 
+    def _select_student_context(self, student_id, subdomain):
+        """Select and verify the configured student using SDK/server evidence."""
+        try:
+            children = self.api.get_children()
+        except (BadCredentialsException, IndexError) as exc:
+            raise EdupageSessionExpired(
+                "EduPage session expired while resolving the selected child"
+            ) from exc
+        except NotParentException:
+            try:
+                students = self.api.get_students() or []
+                matching_students = [
+                    student
+                    for student in students
+                    if str(student.person_id) == str(student_id)
+                ]
+                if len(matching_students) != 1:
+                    raise EdupageChildContextError(
+                        "Unable to establish the configured EduPage student context"
+                    )
+
+                student = matching_students[0]
+                user_id = self.api.get_user_id()
+                accepted_user_ids = {student.get_id()}
+                student.set_student_only(True)
+                try:
+                    accepted_user_ids.add(student.get_id())
+                finally:
+                    student.set_student_only(False)
+                if (
+                    not isinstance(user_id, str)
+                    or user_id not in accepted_user_ids
+                    or str(self.api.subdomain).casefold() != str(subdomain).casefold()
+                ):
+                    raise EdupageChildContextError(
+                        "Unable to establish the configured EduPage student context"
+                    )
+                return student
+            except (BadCredentialsException, IndexError) as exc:
+                raise EdupageSessionExpired(
+                    "EduPage session expired while verifying the student account"
+                ) from exc
+            except EdupageChildContextError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise EdupageChildContextError(
+                    "Unable to establish the configured EduPage student context"
+                ) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise EdupageChildContextError(
+                "Unable to establish the configured EduPage child context"
+            ) from exc
+
+        matching_children = [
+            child
+            for child in children or []
+            if str(child.person_id) == str(student_id)
+            and str(child.subdomain).casefold() == str(subdomain).casefold()
+        ]
+        if len(matching_children) != 1:
+            raise EdupageChildContextError(
+                "Unable to establish the configured EduPage child context"
+            )
+
+        child = matching_children[0]
+        try:
+            self.api.switch_to_child(child)
+        except (BadCredentialsException, IndexError) as exc:
+            raise EdupageSessionExpired(
+                "EduPage session expired while switching to the selected child"
+            ) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise EdupageChildContextError(
+                "Unable to switch to the configured EduPage child"
+            ) from exc
+
+        try:
+            server_child_id = (self.api.data or {}).get("loggedChild")
+            if isinstance(server_child_id, bool) or not isinstance(
+                server_child_id, (int, str)
+            ):
+                raise ValueError("invalid server child identifier")
+            server_child_id = int(server_child_id)
+            if (
+                server_child_id != child.person_id
+                or self.api._selected_child_id != child.person_id
+                or str(self.api.subdomain).casefold() != str(subdomain).casefold()
+            ):
+                raise ValueError("EduPage selected a different child context")
+
+            students = self.api.get_students() or []
+            matching_students = [
+                student
+                for student in students
+                if str(student.person_id) == str(child.person_id)
+            ]
+            if len(matching_students) != 1:
+                raise ValueError("selected child is absent from the school data")
+            return matching_students[0]
+        except EdupageChildContextError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise EdupageChildContextError(
+                "Unable to verify the configured EduPage child context"
+            ) from exc
+
     async def get_classrooms(self):
         try:
             return await self.hass.async_add_executor_job(self.api.get_classrooms)
@@ -187,20 +355,16 @@ class Edupage:
             )
 
     def _get_timetable(self, edu_student, day):
-        """Get a timetable, falling back to the parent child-switch flow."""
+        """Get a timetable for the already selected and verified child."""
         try:
             return self.api.get_timetable(edu_student, day)
         except InsufficientPermissionsException:
             _LOGGER.debug(
                 "EDUPAGE direct timetable access was rejected for %s; "
-                "retrying in the selected child context",
+                "retrying through the selected child context",
                 day,
             )
-            self.api.switch_to_child(edu_student)
-            try:
-                return self.api.get_my_timetable(day)
-            finally:
-                self.api.switch_to_parent()
+            return self.api.get_my_timetable(day)
 
     async def get_timetable(self, edu_student, day):
         try:

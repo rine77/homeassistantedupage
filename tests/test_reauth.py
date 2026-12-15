@@ -80,6 +80,37 @@ async def test_expired_session_during_setup_starts_reauth(hass: HomeAssistant):
     reauth.assert_called_once()
 
 
+async def test_expired_session_during_child_context_selection_starts_reauth(hass):
+    entry = _entry()
+    entry._async_set_state(
+        hass,
+        config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
+        None,
+    )
+    reauth = Mock()
+    entry.async_start_reauth = reauth
+
+    with (
+        patch.object(Edupage, "login", new=AsyncMock(return_value=True)),
+        patch.object(
+            Edupage,
+            "_select_student_context",
+            side_effect=EdupageSessionExpired("expired during child switch"),
+        ),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            new=AsyncMock(return_value=None),
+        ) as forward,
+    ):
+        result = await async_setup_entry(hass, entry)
+
+    assert result is False
+    reauth.assert_called_once()
+    forward.assert_not_awaited()
+    assert entry.entry_id not in hass.data[DOMAIN]
+
+
 async def test_expired_session_during_refresh_starts_reauth(hass: HomeAssistant):
     entry = _entry()
     entry._async_set_state(
@@ -99,10 +130,10 @@ async def test_expired_session_during_refresh_starts_reauth(hass: HomeAssistant)
         return None
 
     login_p = patch.object(Edupage, "login", new=flaky_login)
-    students_p = patch.object(
+    context_p = patch.object(
         Edupage,
-        "get_students",
-        new=AsyncMock(return_value=[_student()]),
+        "_select_student_context",
+        return_value=_student(),
     )
     fwd_p = patch.object(
         hass.config_entries,
@@ -110,7 +141,7 @@ async def test_expired_session_during_refresh_starts_reauth(hass: HomeAssistant)
         new=AsyncMock(return_value=None),
     )
     login_p.start()
-    students_p.start()
+    context_p.start()
     fwd_p.start()
     coordinator = None
     try:
@@ -130,5 +161,5 @@ async def test_expired_session_during_refresh_starts_reauth(hass: HomeAssistant)
         if coordinator is not None:
             await coordinator.async_shutdown()
         fwd_p.stop()
-        students_p.stop()
+        context_p.stop()
         login_p.stop()

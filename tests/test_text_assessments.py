@@ -91,12 +91,11 @@ async def test_wrapper_uses_executor():
     wrapper.api.get_text_grades.return_value = [grade()]
     assert len(await wrapper.get_text_grades(123)) == 1
     wrapper.api.get_text_grades.assert_called_once_with()
+    wrapper.api.switch_to_child.assert_not_called()
+    wrapper.api.switch_to_parent.assert_not_called()
 
-    wrapper.api.switch_to_child.assert_called_once_with(123)
-    wrapper.api.switch_to_parent.assert_called_once_with()
 
-
-async def test_child_context_restored_after_failure():
+async def test_text_grade_failure_does_not_attempt_context_restore():
     import pytest
     from homeassistant.helpers.update_coordinator import UpdateFailed
     class Hass:
@@ -107,19 +106,20 @@ async def test_child_context_restored_after_failure():
     wrapper.api.get_text_grades.side_effect = ValueError("parse error")
     with pytest.raises(UpdateFailed):
         await wrapper.get_text_grades(123)
-    wrapper.api.switch_to_parent.assert_called_once_with()
+    wrapper.api.switch_to_child.assert_not_called()
+    wrapper.api.switch_to_parent.assert_not_called()
 
 
-async def test_student_account_needs_no_parent_restore():
-    from edupage_api.exceptions import NotParentException
+async def test_student_account_uses_existing_context_without_switch():
     class Hass:
         async def async_add_executor_job(self, func, *args):
             return func(*args)
     wrapper = Edupage(Hass())
     wrapper.api = MagicMock()
-    wrapper.api.switch_to_child.side_effect = NotParentException()
     wrapper.api.get_text_grades.return_value = []
+
     assert await wrapper.get_text_grades(123) == []
+    wrapper.api.switch_to_child.assert_not_called()
     wrapper.api.switch_to_parent.assert_not_called()
 
 

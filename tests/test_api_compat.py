@@ -156,27 +156,26 @@ async def test_get_meals_other_errors_still_surface(hass: HomeAssistant):
 # ---------------------------------------------------------------------------
 
 
-async def test_timetable_selects_a_child_before_the_fallback(hass: HomeAssistant):
-    """0.13.3 refuses a parent timetable unless a child is selected first.
-
-    The wrapper only reaches `get_my_timetable` after `switch_to_child`, so the
-    new MissingDataException is never triggered.
-    """
+async def test_timetable_fallback_uses_the_preselected_child_context(
+    hass: HomeAssistant,
+):
+    """The coordinator selects the child before the fallback read."""
     api = MagicMock()
     api.get_timetable.side_effect = InsufficientPermissionsException("no")
     api.get_my_timetable.return_value = "timetable"
 
-    student = MagicMock()
-    result = _wrapper(hass, api)._get_timetable(student, DAY)
+    result = _wrapper(hass, api)._get_timetable(MagicMock(), DAY)
 
-    api.switch_to_child.assert_called_once_with(student)
     api.get_my_timetable.assert_called_once_with(DAY)
-    api.switch_to_parent.assert_called_once_with()
+    api.switch_to_child.assert_not_called()
+    api.switch_to_parent.assert_not_called()
     assert result == "timetable"
 
 
-async def test_timetable_switches_back_even_when_the_retry_fails(hass: HomeAssistant):
-    """The selected-child context is never left behind on failure."""
+async def test_timetable_fallback_failure_keeps_the_selected_context(
+    hass: HomeAssistant,
+):
+    """A failed fallback does not use the removed parent-switch method."""
     api = MagicMock()
     api.get_timetable.side_effect = InsufficientPermissionsException("no")
     api.get_my_timetable.side_effect = ValueError("boom")
@@ -184,7 +183,8 @@ async def test_timetable_switches_back_even_when_the_retry_fails(hass: HomeAssis
     with pytest.raises(ValueError):
         _wrapper(hass, api)._get_timetable(MagicMock(), DAY)
 
-    api.switch_to_parent.assert_called_once_with()
+    api.switch_to_child.assert_not_called()
+    api.switch_to_parent.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -261,10 +261,14 @@ async def test_removal_keeps_a_session_a_sibling_entry_uses(hass: HomeAssistant)
     edupage_cls.assert_not_called()
 
 
-async def test_removal_logs_out_when_a_sibling_has_a_different_session(
+async def test_removal_keeps_the_session_while_a_sibling_of_the_login_exists(
     hass: HomeAssistant,
 ):
-    """A sibling on the same school but its own session is not a blocker."""
+    """A different cookie value cannot prove a different session.
+
+    Whether two ids belong to one server session is not knowable here, and a
+    wrong logout would break the surviving entry, so the session is left alone.
+    """
     from custom_components.homeassistantedupage import async_remove_entry
 
     removed = _entry(entry_id="entry_1", **{CONF_PHPSESSID: "mine"})
@@ -280,7 +284,7 @@ async def test_removal_logs_out_when_a_sibling_has_a_different_session(
     ):
         await async_remove_entry(hass, removed)
 
-    edupage.logout.assert_awaited_once_with()
+    edupage.logout.assert_not_awaited()
 
 
 async def test_removal_does_not_treat_itself_as_a_sibling(hass: HomeAssistant):

@@ -1711,10 +1711,11 @@ async def test_cleanup_removes_only_the_matching_stale_cookie(hass):
     assert "new-value" in header
     assert header.count("old-value") == 0
 
-    # The unrelated cookie is untouched.
+    # The unrelated cookie is untouched (the jar object may have been replaced).
+    current_jar = api.session.cookies
     untouched = [
         cookie
-        for cookie in jar
+        for cookie in current_jar
         if cookie.name == "PHPSESSID" and cookie.value == "old-value"
     ]
     assert len(untouched) == 1
@@ -1747,3 +1748,44 @@ async def test_cleanup_deletes_nothing_when_the_stale_cookie_is_not_unique(hass)
     if resolved is None:
         # Ambiguous cleanup must not persist anything either.
         assert after == before
+
+
+async def test_path_prefix_cookie_is_kept_and_only_the_sent_one_is_dropped(hass):
+    """A cookie for path '/use' is never sent for '/user' and must survive.
+
+    Only the entry that is actually sent may be resolved; afterwards the
+    prepared request must carry exactly the returned id.
+    """
+    from custom_components.homeassistantedupage.homeassistant_edupage import Edupage
+
+    api = _parent_api()
+    wrapper = Edupage.__new__(Edupage)
+    wrapper.hass = hass
+    wrapper.api = api
+
+    parent_domain = f".{SCHOOL}.edupage.org"
+    jar = api.session.cookies
+    jar.set("PHPSESSID", "old-value", domain=parent_domain, path="/use")
+    jar.set("PHPSESSID", "old-value", domain=parent_domain, path="/")
+    jar.set("PHPSESSID", "new-value", domain=parent_domain, path="/")
+
+    resolved = await hass.async_add_executor_job(
+        wrapper.current_session_id, SCHOOL, "old-value"
+    )
+    assert resolved == "new-value"
+
+    after = [
+        (cookie.value, cookie.path)
+        for cookie in api.session.cookies
+        if cookie.name == "PHPSESSID"
+    ]
+    # The never-sent '/use' cookie is still there; only the sent stale one is gone.
+    assert ("old-value", "/use") in after
+    assert ("old-value", "/") not in after
+
+    prepared = api.session.prepare_request(
+        requests.Request("GET", f"https://{SCHOOL}.edupage.org/user")
+    )
+    header = prepared.headers.get("Cookie", "")
+    assert header.count("PHPSESSID=") == 1
+    assert "new-value" in header

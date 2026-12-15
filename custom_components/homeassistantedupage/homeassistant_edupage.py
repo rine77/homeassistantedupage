@@ -47,76 +47,68 @@ class Edupage:
         self.sessionid = sessionid
         self.api = APIEdupage()
 
-    def current_session_id(self, subdomain, stale_id=None):
-        """Return the PHPSESSID this client would send to the school.
-
-        Only a cookie ``requests`` really selects for this host and path can be
-        this school's session. Resolution rules:
-
-        * exactly one value -> that value;
-        * several values, exactly one of them the id we just loaded -> that one
-          is stale (the SDK re-set it before the request), so the remaining
-          server value wins and only the stale cookie is dropped;
-        * anything else is ambiguous -> ``None``. Nothing else is deleted:
-          removing a live cookie would be worse than storing nothing.
-        """
-        url = f"https://{subdomain}.edupage.org/user"
-        try:
-            prepared = self.api.session.prepare_request(requests.Request("GET", url))
-        except Exception:  # noqa: BLE001 - malformed subdomain means "unknown"
-            return None
-        header = prepared.headers.get("Cookie") or ""
-        values = [
+    @staticmethod
+    def _sent_session_values(jar, url: str) -> list[str]:
+        """PHPSESSID values ``requests`` would send for this URL with this jar."""
+        request = requests.Request("GET", url).prepare()
+        header = requests.cookies.get_cookie_header(jar, request) or ""
+        return [
             value
             for part in header.split(";")
             for name, _, value in [part.strip().partition("=")]
             if name == "PHPSESSID" and value
         ]
+
+    def current_session_id(self, subdomain, stale_id=None):
+        """Return the PHPSESSID this client would send - only when unambiguous.
+
+        No domain or path matching is re-implemented here: the decision is made
+        by asking ``requests`` which cookies it would send, using a copy of the
+        jar. The copy is only adopted if removing exactly one known-stale cookie
+        leaves precisely one session value.
+        """
+        url = f"https://{subdomain}.edupage.org/user"
+        jar = self.api.session.cookies
+        try:
+            values = self._sent_session_values(jar, url)
+        except Exception:  # noqa: BLE001 - malformed subdomain means "unknown"
+            return None
+
         if len(values) == 1:
             return values[0]
-        if not values:
+        if not values or not stale_id or stale_id not in values:
             return None
-        if stale_id and stale_id in values:
-            remaining = [value for value in values if value != stale_id]
-            if len(remaining) == 1 and self._drop_stale_cookie(subdomain, stale_id):
-                return remaining[0]
-        _LOGGER.debug(
-            "EDUPAGE %s PHPSESSID values for this school; treating it as ambiguous",
-            len(values),
-        )
-        return None
 
-    def _drop_stale_cookie(self, subdomain, value) -> bool:
-        """Remove the one SDK cookie that this value and host identify.
+        # Candidate removals: drop one cookie with the known stale value and see
+        # whether the resulting request carries exactly one session value.
+        resolutions: list[tuple[object, object]] = []
+        for entry in [cookie for cookie in jar if cookie.name == "PHPSESSID"]:
+            if entry.value != stale_id:
+                continue
+            trial = requests.cookies.RequestsCookieJar()
+            for cookie in jar:
+                if cookie is not entry:
+                    trial.set_cookie(cookie)
+            try:
+                remaining = self._sent_session_values(trial, url)
+            except Exception:  # noqa: BLE001
+                continue
+            if len(remaining) == 1:
+                resolutions.append((entry, remaining[0], trial))
 
-        Only an entry that is sent for the target request (same host, path a
-        prefix of the request path) and is the *only* such entry may be
-        removed. Anything unsure is left alone: a same-valued cookie on another
-        domain or path is not ours.
-        """
-        host = f"{subdomain}.edupage.org".casefold()
-        request_path = "/user"
-
-        def matches(cookie) -> bool:
-            domain = (cookie.domain or "").casefold().lstrip(".")
-            path = cookie.path or "/"
-            return (
-                cookie.name == "PHPSESSID"
-                and cookie.value == value
-                and domain == host
-                and request_path.startswith(path)
-            )
-
-        candidates = [cookie for cookie in self.api.session.cookies if matches(cookie)]
-        if len(candidates) != 1:
+        if len(resolutions) != 1:
             _LOGGER.debug(
-                "EDUPAGE %s stale cookie candidates for this host; not deleting",
-                len(candidates),
+                "EDUPAGE %s possible ways to resolve the stale session; leaving it",
+                len(resolutions),
             )
-            return False
-        cookie = candidates[0]
-        self.api.session.cookies.clear(cookie.domain, cookie.path, cookie.name)
-        return True
+            return None
+
+        _entry, resolved_value, trial = resolutions[0]
+        # Verify the prepared request one final time, then adopt that exact jar.
+        if self._sent_session_values(trial, url) != [resolved_value]:
+            return None
+        self.api.session.cookies = trial
+        return resolved_value
 
     def _load_session(self, subdomain, sessionid, username):
         """Reload a stored EduPage session synchronously."""

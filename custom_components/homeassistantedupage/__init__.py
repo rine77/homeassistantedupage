@@ -326,9 +326,11 @@ def _store_session_id(
     other keys), so the listener only skips *this* change and never masks a
     later real configuration change.
     """
-    if suppress and target.entry_id in hass.data.get(DOMAIN, {}):
-        # Only a loaded entry has a listener that can consume the marker.
-        # Without one the marker would linger and could mask a later change.
+    listeners = hass.data.get(f"_{DOMAIN}_listening_entries") or set()
+    if suppress and target.entry_id in listeners:
+        # Only an entry with a registered update listener can consume the
+        # marker. "Entry is loaded" is not enough: the coordinator is stored
+        # before the first refresh, the listener is registered afterwards.
         rest = {
             key: value
             for key, value in target.data.items()
@@ -573,6 +575,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _setup_services(hass)
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    hass.data.setdefault(f"_{DOMAIN}_listening_entries", set()).add(entry.entry_id)
 
     return True
 
@@ -831,6 +834,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         suppressed = hass.data.get(f"_{DOMAIN}_suppress_reload")
         if suppressed is not None:
             suppressed.pop(entry.entry_id, None)
+        listening = hass.data.get(f"_{DOMAIN}_listening_entries")
+        if listening is not None:
+            listening.discard(entry.entry_id)
 
     return unload_ok
 

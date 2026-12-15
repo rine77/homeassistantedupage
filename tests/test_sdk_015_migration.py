@@ -2087,8 +2087,11 @@ async def test_session_update_does_not_reload_the_entry(hass, monkeypatch):
     ):
         await hass.config_entries.async_add(entry)
 
-    # A loaded entry has a coordinator and a registered listener.
+    # A loaded entry with a registered update listener.
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace()
+    hass.data.setdefault("_homeassistantedupage_listening_entries", set()).add(
+        entry.entry_id
+    )
     integration._store_session_id(hass, entry, "rotated-session")
     await integration._async_update_listener(hass, entry)
     assert reloads == [], "an internal session update reloaded the entry"
@@ -2392,9 +2395,75 @@ async def test_cookie_marker_does_not_survive_an_unloaded_entry(hass, monkeypatc
 
     # Now it gets loaded and a real configuration change arrives.
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace()
+    hass.data.setdefault("_homeassistantedupage_listening_entries", set()).add(
+        entry.entry_id
+    )
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, CONF_SUBDOMAIN: "other-school"}
     )
     await integration._async_update_listener(hass, entry)
 
     assert reloads == [entry.entry_id]
+
+
+async def test_rotation_on_the_first_refresh_leaves_no_marker(hass, monkeypatch):
+    """The listener is registered after the first refresh, so no marker may stay."""
+    from custom_components import homeassistantedupage as integration
+
+    class FakeWrapper:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            return True
+
+        async def logout(self):
+            pass
+
+        def _select_student_context(self, student_id, subdomain):
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        def current_session_id(self, subdomain, stale_id=None):
+            return "rotated-first-refresh"
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    entry = _rotation_entry(hass, "first-refresh-marker", "old-session")
+    coordinator = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            await hass.config_entries.async_add(entry)
+
+        assert await integration.async_setup_entry(hass, entry) is True
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+
+        # The rotation happened during setup, before the listener existed.
+        assert entry.data[CONF_PHPSESSID] == "rotated-first-refresh"
+        assert not hass.data.get(f"_{DOMAIN}_suppress_reload"), (
+            "a marker survived the setup-time rotation"
+        )
+
+        # A real options change after setup must still be processed (the
+        # registered listener fires on its own).
+        reloads.clear()
+        hass.config_entries.async_update_entry(entry, options={"subject_ids": ["1"]})
+        await hass.async_block_till_done()
+        assert reloads == [entry.entry_id]
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()

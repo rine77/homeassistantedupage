@@ -2098,3 +2098,176 @@ async def test_session_update_does_not_reload_the_entry(hass, monkeypatch):
     )
     await integration._async_update_listener(hass, entry)
     assert reloads == [entry.entry_id]
+
+
+async def test_rotation_is_stored_even_when_the_context_call_is_cancelled(
+    hass, monkeypatch
+):
+    """A confirmed rotation during a cancelled fetch is persisted, nothing else."""
+    from custom_components import homeassistantedupage as integration
+
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    collected = []
+
+    class FakeWrapper:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            return True
+
+        async def logout(self):
+            pass
+
+        def _select_student_context(self, student_id, subdomain):
+            # The context call rotates the cookie and then blocks.
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=5)
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        def current_session_id(self, subdomain, stale_id=None):
+            return "rotated-during-cancel" if started.is_set() else stale_id
+
+    async def collect_should_not_run(*args, **kwargs):
+        collected.append(True)
+        return {"student": {}}
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+    monkeypatch.setattr(integration, "_collect_data", collect_should_not_run)
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    entry = _rotation_entry(hass, "cancel-rotation", "old-session")
+    coordinator = None
+    task = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            await hass.config_entries.async_add(entry)
+
+        task = asyncio.create_task(integration.async_setup_entry(hass, entry))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        await hass.async_block_till_done()
+        for _ in range(50):
+            if entry.data[CONF_PHPSESSID] == "rotated-during-cancel":
+                break
+            await asyncio.sleep(0.02)
+
+        assert entry.data[CONF_PHPSESSID] == "rotated-during-cancel"
+        assert collected == [], "data was published after a cancellation"
+    finally:
+        release.set()
+        if task is not None and not task.done():
+            task.cancel()
+        coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+        if coordinator is not None:
+            await coordinator.async_shutdown()
+
+
+async def test_setup_uses_the_session_id_stored_while_waiting_for_the_lock(
+    hass, monkeypatch
+):
+    """The initial login must not use a value captured before the lock."""
+    from custom_components import homeassistantedupage as integration
+
+    seen = []
+
+    class FakeWrapper:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            seen.append(sessionid)
+            return True
+
+        async def logout(self):
+            pass
+
+        def _select_student_context(self, student_id, subdomain):
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        def current_session_id(self, subdomain, stale_id=None):
+            return stale_id
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    entry = _rotation_entry(hass, "lock-wait", "stale-id")
+    lock = integration._session_context_lock(
+        hass, integration._account_key("synthetic-parent")
+    )
+
+    coordinator = None
+    task = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            await hass.config_entries.async_add(entry)
+
+        await lock.acquire()
+        task = asyncio.create_task(integration.async_setup_entry(hass, entry))
+        await asyncio.sleep(0.05)
+        # Another entry rotates the session while this setup waits.
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_PHPSESSID: "fresh-id"}
+        )
+        lock.release()
+        assert await asyncio.wait_for(task, timeout=3) is True
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+    finally:
+        if lock.locked():
+            lock.release()
+        if task is not None and not task.done():
+            task.cancel()
+        if coordinator is not None:
+            await coordinator.async_shutdown()
+
+    assert seen and seen[0] == "fresh-id"
+
+
+async def test_real_config_change_after_initial_rotation_still_reloads(
+    hass, monkeypatch
+):
+    """A marker from the setup-time update must not swallow a later reload."""
+    from custom_components import homeassistantedupage as integration
+
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    entry = _rotation_entry(hass, "post-rotation-config", "old-session")
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+
+    # Setup-time update: no listener registered yet, so no marker is left.
+    integration._store_session_id(hass, entry, "rotated-session", suppress=False)
+
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_SUBDOMAIN: "another-school"}
+    )
+    await integration._async_update_listener(hass, entry)
+
+    assert reloads == [entry.entry_id]

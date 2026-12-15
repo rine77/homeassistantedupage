@@ -317,9 +317,25 @@ async def _collect_data(edupage, student, student_name):
         "last_updated": datetime.now().isoformat(),
     }
 
-def _store_session_id(hass: HomeAssistant, target: ConfigEntry, new_id: str) -> None:
-    """Persist a rotated session id without reloading that entry."""
-    hass.data.setdefault(f"_{DOMAIN}_suppress_reload", set()).add(target.entry_id)
+def _store_session_id(
+    hass: HomeAssistant, target: ConfigEntry, new_id: str, *, suppress: bool = True
+) -> None:
+    """Persist a rotated session id, optionally without reloading the entry.
+
+    ``suppress`` records the exact expected state (new session id plus all
+    other keys), so the listener only skips *this* change and never masks a
+    later real configuration change.
+    """
+    if suppress:
+        rest = {
+            key: value
+            for key, value in target.data.items()
+            if key not in (CONF_PHPSESSID,)
+        }
+        hass.data.setdefault(f"_{DOMAIN}_suppress_reload", {})[target.entry_id] = {
+            "session": new_id,
+            "rest": rest,
+        }
     hass.config_entries.async_update_entry(
         target, data={**target.data, CONF_PHPSESSID: new_id}
     )
@@ -330,13 +346,23 @@ async def _async_update_listener(
         entry: ConfigEntry,
 ) -> None:
     """Reload the config entry when its options change."""
-    suppressed = hass.data.get(f"_{DOMAIN}_suppress_reload")
-    if suppressed and entry.entry_id in suppressed:
-        # Internal session-id update: the running coordinator already uses the
-        # new cookie, so a reload would only restart a healthy entry.
-        suppressed.discard(entry.entry_id)
-        _LOGGER.debug("INIT session update; skipping the reload")
-        return
+    suppressed = hass.data.get(f"_{DOMAIN}_suppress_reload") or {}
+    marker = suppressed.get(entry.entry_id)
+    if marker is not None:
+        # Only the recorded internal change is skipped. Anything else (or a
+        # marker left over from a different change) reloads normally.
+        del suppressed[entry.entry_id]
+        rest = {
+            key: value
+            for key, value in entry.data.items()
+            if key not in (CONF_PHPSESSID,)
+        }
+        if (
+            marker["session"] == entry.data.get(CONF_PHPSESSID)
+            and marker["rest"] == rest
+        ):
+            _LOGGER.debug("INIT session update; skipping the reload")
+            return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -383,7 +409,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session_context_lock = _session_context_lock(hass, _account_key(username))
     coordinator = None
 
-    async def persist_rotated_session(stored: str | None) -> str | None:
+    async def persist_rotated_session(
+        stored: str | None, *, suppress_reload: bool = True
+    ) -> str | None:
         """Store the cookie this client holds and pass it to sister entries.
 
         Only entries that provably used the same previous session - same
@@ -396,7 +424,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not current_id or current_id == stored:
             return current_id
         _LOGGER.debug("EDUPAGE session id rotated; storing the new session id")
-        _store_session_id(hass, entry, current_id)
+        _store_session_id(hass, entry, current_id, suppress=suppress_reload)
         for other in hass.config_entries.async_entries(DOMAIN):
             if other.entry_id == entry.entry_id:
                 continue
@@ -404,14 +432,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 continue
             if other.data.get(CONF_PHPSESSID) != stored:
                 continue
-            _store_session_id(hass, other, current_id)
+            _store_session_id(
+                hass, other, current_id, suppress=suppress_reload
+            )
         return current_id
 
     try:
         # Session reload and every scoped read share a lock with sibling entries.
         async def initial_login():
-            await edupage.login(username, subdomain, phpsessid)
-            await persist_rotated_session(phpsessid)
+            # Read under the lock: another entry may have stored a rotated id
+            # while we were waiting for it.
+            current = entry.data.get(CONF_PHPSESSID) or phpsessid
+            await edupage.login(username, subdomain, current)
+            # The update listener is not registered yet during setup, so no
+            # suppression marker is set here.
+            await persist_rotated_session(current, suppress_reload=False)
 
         await _start_session_context_operation(session_context_lock, initial_login)
         _LOGGER.debug("INIT login_success (session reloaded)")
@@ -448,6 +483,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             student = await hass.async_add_executor_job(
                 edupage._select_student_context, student_id, subdomain
             )
+            # A rotation confirmed by the context call is stored even if the
+            # caller was cancelled meanwhile - nothing is published either way.
+            await persist_rotated_session(session_id)
             if cancelled.is_set():
                 return None
             student_name = (

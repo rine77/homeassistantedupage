@@ -46,13 +46,24 @@ def _class_ids_match(first, second) -> bool:
         return str(first) == str(second)
 
 
-def _account_key(username: str, subdomain: str) -> str:
-    """Stable identity of an EduPage account, independent of the session id.
+def _account_key(username: str) -> str:
+    """Stable identity of one EduPage login.
 
-    EduPage can rotate the session cookie. Keying the lock on the session id
-    would then split one server-side session into two lock domains.
+    The key must survive a session-cookie rotation and a school switch: both
+    keep the same login while changing the cookie (and a school switch even
+    changes the subdomain the session talks to). Keying on either would split
+    one server-side session into several lock domains.
     """
-    return f"{str(username).casefold()}@{str(subdomain).casefold()}"
+    return str(username).casefold()
+
+
+def _known_sessions(hass: HomeAssistant) -> dict[str, set[str]]:
+    """Session ids observed for one login, including rotated-away ones.
+
+    Two entries of the same login may hold different cookie values after a
+    rotation; the set makes them recognisable as one server-side session.
+    """
+    return hass.data.setdefault(f"_{DOMAIN}_known_sessions", {})
 
 
 def _session_context_lock(hass: HomeAssistant, key: str) -> asyncio.Lock:
@@ -363,9 +374,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     student_id = entry.data[CONF_STUDENT_ID]
     stored_student_name = entry.data.get(CONF_STUDENT_NAME)
     edupage = Edupage(hass=hass, sessionid=phpsessid)
-    session_context_lock = _session_context_lock(
-        hass, _account_key(username, subdomain)
-    )
+    session_context_lock = _session_context_lock(hass, _account_key(username))
     coordinator = None
 
     try:
@@ -395,19 +404,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         """
         if cancelled.is_set():
             return None
-        try:
-            await edupage.login(username, subdomain, phpsessid)
+
+        async def persist_rotated_session() -> str | None:
+            """Store the cookie this client actually holds for this school."""
             current_id = await hass.async_add_executor_job(
                 edupage.current_session_id, subdomain
             )
-            if current_id and current_id != phpsessid:
+            stored = entry.data.get(CONF_PHPSESSID)
+            if current_id and current_id != stored:
                 _LOGGER.debug(
                     "EDUPAGE session id rotated; storing the new session id"
                 )
+                known = _known_sessions(hass).setdefault(
+                    _account_key(username), set()
+                )
+                known.add(current_id)
+                if stored:
+                    known.add(stored)
                 hass.config_entries.async_update_entry(
                     entry,
                     data={**entry.data, CONF_PHPSESSID: current_id},
                 )
+            return current_id
+
+        try:
+            # The stored id may have been updated by an earlier refresh.
+            session_id = entry.data.get(CONF_PHPSESSID) or phpsessid
+            await edupage.login(username, subdomain, session_id)
+            # Checked before *and* after the context work: switch_to_child and
+            # switch_to_school may rotate the cookie themselves.
+            await persist_rotated_session()
             if cancelled.is_set():
                 return None
             student = await hass.async_add_executor_job(
@@ -420,7 +446,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 or stored_student_name
                 or str(student.person_id)
             )
-            return await _collect_data(edupage, student, student_name)
+            data = await _collect_data(edupage, student, student_name)
+            await persist_rotated_session()
+            return data
 
         except EdupageSessionExpired as e:
             if cancelled.is_set():
@@ -769,12 +797,22 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if not phpsessid:
         return
 
+    account_key = _account_key(entry.data[CONF_USERNAME])
+
     def _siblings() -> list:
+        """Entries that share this login.
+
+        Compared by account, not by cookie: after a rotation two entries of the
+        same login can hold different cookie values and still share one
+        server-side session.
+        """
+        related_ids = {phpsessid} | _known_sessions(hass).get(account_key, set())
         return [
             other
             for other in hass.config_entries.async_entries(DOMAIN)
             if other.entry_id != entry.entry_id
-            and other.data.get(CONF_PHPSESSID) == phpsessid
+            and _account_key(other.data.get(CONF_USERNAME, "")) == account_key
+            and other.data.get(CONF_PHPSESSID) in related_ids
         ]
 
     # Fast path: nothing to invalidate while another entry still uses it.
@@ -787,7 +825,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     edupage = Edupage(hass=hass, sessionid=phpsessid)
     lock = _session_context_lock(
         hass,
-        _account_key(entry.data[CONF_USERNAME], entry.data[CONF_SUBDOMAIN]),
+        _account_key(entry.data[CONF_USERNAME]),
     )
 
     async def invalidate() -> None:

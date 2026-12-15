@@ -803,3 +803,105 @@ async def test_grade_response_switched_during_read_is_not_published(hass):
     assert f"synthetic-grade-{other_child}" not in titles, (
         "grade of another child was attributed to the configured child"
     )
+
+
+async def test_refresh_recovers_after_a_cancelled_update(hass, monkeypatch):
+    """A cancelled update must not disable later updates of the same entry."""
+    from custom_components import homeassistantedupage as integration
+
+    session_id = "synthetic-cancel-recovery"
+    worker_started = asyncio.Event()
+    release_worker = threading.Event()
+    loop = asyncio.get_running_loop()
+    collect_calls = 0
+
+    async def fake_collect_data(edupage, student, student_name):
+        nonlocal collect_calls
+        collect_calls += 1
+        if collect_calls == 2:
+            # Only the update we are going to cancel blocks; setup (call 1) and
+            # the recovery update (call 3) run straight through.
+            def blocking_request():
+                loop.call_soon_threadsafe(worker_started.set)
+                release_worker.wait(timeout=5)
+
+            await hass.async_add_executor_job(blocking_request)
+        return {"student": {"id": student.person_id, "name": student_name}}
+
+    def select_student(_self, student_id, _subdomain):
+        return SimpleNamespace(person_id=student_id, name=f"Child {student_id}")
+
+    monkeypatch.setattr(Wrapper, "login", AsyncMock(return_value=True))
+    monkeypatch.setattr(Wrapper, "_select_student_context", select_student)
+    monkeypatch.setattr(integration, "_collect_data", fake_collect_data)
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        AsyncMock(return_value=None),
+    )
+
+    entry_args = {
+        "version": 1,
+        "minor_version": 1,
+        "domain": DOMAIN,
+        "title": "EduPage Child",
+        "data": {
+            CONF_USERNAME: "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: session_id,
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Child",
+        },
+        "source": "user",
+        "entry_id": "cancel-recovery",
+        "unique_id": "cancel-recovery",
+        "discovery_keys": set(),
+        "options": {},
+    }
+    if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+        entry_args["subentries_data"] = {}
+    entry = config_entries.ConfigEntry(**cast(Any, entry_args))
+    entry._async_set_state(
+        hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+    )
+
+    coordinator = None
+    task = None
+    try:
+        assert await integration.async_setup_entry(hass, entry) is True
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+        assert collect_calls == 1  # initial refresh only
+
+        task = asyncio.create_task(coordinator._async_update_data())
+        await asyncio.wait_for(worker_started.wait(), timeout=2)
+        task.cancel()
+        release_worker.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Let the detached operation finish so the shared lock is released.
+        await hass.async_block_till_done()
+        for _ in range(50):
+            if coordinator.session_context_lock.locked() is False:
+                break
+            await asyncio.sleep(0.02)
+        assert coordinator.session_context_lock.locked() is False
+
+        calls_before = collect_calls
+        refreshed = await coordinator._async_update_data()
+
+        assert refreshed is not None, (
+            "the entry never refreshed again after a cancelled update"
+        )
+        assert refined_has_student(refreshed)
+        assert collect_calls == calls_before + 1
+    finally:
+        release_worker.set()
+        if task is not None and not task.done():
+            task.cancel()
+        if coordinator is not None:
+            await coordinator.async_shutdown()
+
+
+def refined_has_student(data) -> bool:
+    return isinstance(data, dict) and "student" in data

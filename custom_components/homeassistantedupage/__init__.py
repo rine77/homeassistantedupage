@@ -375,19 +375,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
 
     fetch_lock = asyncio.Lock()
-    fetch_cancelled = asyncio.Event()
 
-    async def fetch_in_session_context():
-        if fetch_cancelled.is_set():
+    async def fetch_in_session_context(cancelled: asyncio.Event):
+        """Collect data unless this particular update was abandoned.
+
+        The cancellation marker belongs to one update only. A permanent marker
+        would disable every later update of the same entry.
+        """
+        if cancelled.is_set():
             return None
         try:
             await edupage.login(username, subdomain, phpsessid)
-            if fetch_cancelled.is_set():
+            if cancelled.is_set():
                 return None
             student = await hass.async_add_executor_job(
                 edupage._select_student_context, student_id, subdomain
             )
-            if fetch_cancelled.is_set():
+            if cancelled.is_set():
                 return None
             student_name = (
                 student.name
@@ -397,7 +401,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return await _collect_data(edupage, student, student_name)
 
         except EdupageSessionExpired as e:
-            if fetch_cancelled.is_set():
+            if cancelled.is_set():
                 return None
             _LOGGER.error("INIT session expired during update: %s", e)
             entry.async_start_reauth(
@@ -405,7 +409,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             raise UpdateFailed("EduPage session expired") from e
         except Exception as e:
-            if fetch_cancelled.is_set():
+            if cancelled.is_set():
                 return None
             _LOGGER.error("INIT Failed: %s", e)
             if isinstance(e, UpdateFailed):
@@ -417,10 +421,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.debug("INIT called fetch_data")
 
         async with fetch_lock:
+            cancelled = asyncio.Event()
+
+            async def operation():
+                return await fetch_in_session_context(cancelled)
+
             return await _start_session_context_operation(
                 session_context_lock,
-                fetch_in_session_context,
-                on_cancel=fetch_cancelled.set,
+                operation,
+                on_cancel=cancelled.set,
             )
 
     coordinator = DataUpdateCoordinator(

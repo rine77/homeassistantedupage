@@ -908,12 +908,8 @@ def refined_has_student(data) -> bool:
     return isinstance(data, dict) and "student" in data
 
 
-async def test_real_sdk_reports_the_rotated_session_cookie(hass):
-    """A Set-Cookie rotation must be visible to the integration.
-
-    The header is parsed by ``requests``' own cookie handling into the SDK
-    client's jar - the same path a real server response takes.
-    """
+async def test_rotated_cookie_is_resolved_through_the_stale_id(hass):
+    """A rotation is only resolved because we know which id we loaded."""
     from http.client import HTTPMessage
     from types import SimpleNamespace as _NS
 
@@ -941,8 +937,51 @@ async def test_real_sdk_reports_the_rotated_session_cookie(hass):
     ).prepare()
     requests.cookies.extract_cookies_to_jar(api.session.cookies, request, _Raw())
 
-    rotated = await hass.async_add_executor_job(wrapper.current_session_id, SCHOOL)
+    rotated = await hass.async_add_executor_job(
+        wrapper.current_session_id, SCHOOL, "stored-session"
+    )
     assert rotated == "rotated-session"
+    # Only the stale duplicate is gone; the rotated cookie remains.
+    remaining = [
+        cookie.value
+        for cookie in api.session.cookies
+        if cookie.name == "PHPSESSID"
+    ]
+    assert remaining == ["rotated-session"]
+
+
+async def test_ambiguous_cookies_are_not_resolved_and_nothing_is_deleted(hass):
+    """Two unrelated values plus a look-alike domain: no guess, no deletion."""
+    from custom_components.homeassistantedupage.homeassistant_edupage import Edupage
+
+    api = _parent_api()
+    wrapper = Edupage.__new__(Edupage)
+    wrapper.hass = hass
+    wrapper.api = api
+
+    jar = api.session.cookies
+    jar.set("PHPSESSID", "value-a", domain=f"{SCHOOL}.edupage.org")
+    jar.set("PHPSESSID", "value-b", domain=f".{SCHOOL}.edupage.org")
+    jar.set(
+        "PHPSESSID",
+        "look-alike",
+        domain=f"{SCHOOL}.edupage.org.example.com",
+    )
+    before = sorted((c.value, c.domain) for c in jar if c.name == "PHPSESSID")
+
+    result = await hass.async_add_executor_job(
+        wrapper.current_session_id, SCHOOL, "some-other-id"
+    )
+
+    assert result is None, "an ambiguous session must not be reported as one"
+    after = sorted((c.value, c.domain) for c in jar if c.name == "PHPSESSID")
+    assert after == before, "cookies were deleted while resolving"
+
+    prepared = api.session.prepare_request(
+        requests.Request("GET", f"https://{SCHOOL}.edupage.org/user")
+    )
+    header = prepared.headers.get("Cookie", "")
+    assert "value-a" in header and "value-b" in header
 
 
 def test_lock_domain_survives_a_session_id_rotation(hass):
@@ -967,7 +1006,7 @@ async def test_rotated_session_id_is_persisted_to_the_entry(hass, monkeypatch):
     monkeypatch.setattr(
         Wrapper,
         "current_session_id",
-        lambda self, subdomain: "rotated-session",
+        lambda self, subdomain, stale_id=None: "rotated-session",
     )
     monkeypatch.setattr(
         Wrapper,
@@ -1234,7 +1273,7 @@ async def test_refresh_uses_the_rotated_session_id(hass, monkeypatch):
     monkeypatch.setattr(
         Wrapper,
         "current_session_id",
-        lambda self, subdomain: self._rotated_id,
+        lambda self, subdomain, stale_id=None: self._rotated_id,
     )
     monkeypatch.setattr(
         integration, "_collect_data", AsyncMock(return_value={"student": {}})
@@ -1567,6 +1606,73 @@ async def test_school_switch_rotates_cookie_end_to_end(hass, monkeypatch):
         assert sent_cookies, "no request reached /user on the follow-up fetch"
         assert "rotated-session" in sent_cookies[-1]
         assert "old-session" not in sent_cookies[-1]
+
+        # Real HA unload/setup: the new entry value must be used afterwards.
+        with requests_mock.Mocker() as http2:
+            http2.get(f"https://{SCHOOL}.edupage.org/portal/", text=accounts)
+            http2.get(
+                f"https://{SCHOOL}.edupage.org/login/switchchild", text=lambda r, c: "OK"
+            )
+            http2.get(f"https://{SCHOOL}.edupage.org/user", text=userhome)
+            http2.get(f"https://{SCHOOL}.edupage.org/znamky/", text=grade_page_stub)
+
+            await integration.async_unload_entry(hass, entry)
+            created.clear()
+            sent_cookies.clear()
+            assert await integration.async_setup_entry(hass, entry) is True
+
+        assert sent_cookies, "no request reached /user after the reload"
+        assert "rotated-session" in sent_cookies[0]
+        assert "old-session" not in sent_cookies[0]
     finally:
         if coordinator is not None:
             await coordinator.async_shutdown()
+
+
+async def test_school_switch_between_subdomains_keeps_cookies_apart(hass):
+    """A real school switch must not hand school B's cookie to school A."""
+    other_school = "school-b"
+    api = _parent_api()
+    wrapper = _sdk_wrapper(api)
+    wrapper.hass = hass
+    account_page = _account_page((SCHOOL, [CHILD_ID]), (other_school, [CHILD_ID + 5]))
+    carried = []
+
+    def edupage_change(request, context):
+        # The switch redirects to the other school and rotates the session.
+        _apply_set_cookie(
+            api.session,
+            f"https://{other_school}.edupage.org/user",
+            f"PHPSESSID=school-b-session; Path=/; Domain={other_school}.edupage.org",
+        )
+        context.status_code = 302
+        context.headers["Location"] = f"https://{other_school}.edupage.org/user"
+        return ""
+
+    def other_userhome(request, context):
+        carried.append(request.headers.get("Cookie", ""))
+        return _userhome(CHILD_ID + 5)
+
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(f"https://{SCHOOL}.edupage.org/user", text=_userhome())
+        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=account_page)
+        http.get(
+            f"https://{SCHOOL}.edupage.org/login/edupageChange", text=edupage_change
+        )
+        http.get(f"https://{other_school}.edupage.org/user", text=other_userhome)
+
+        await wrapper.login("synthetic-parent-Rodic", SCHOOL, "school-a-session")
+        await hass.async_add_executor_job(wrapper.api.switch_to_school, other_school)
+
+        session_b = await hass.async_add_executor_job(
+            wrapper.current_session_id, other_school
+        )
+        session_a = await hass.async_add_executor_job(
+            wrapper.current_session_id, SCHOOL
+        )
+
+    # The request to the other school carried the other school's cookie.
+    assert carried and "school-b-session" in carried[-1]
+    assert session_b == "school-b-session"
+    # School A must not be answered with school B's cookie.
+    assert session_a != "school-b-session"

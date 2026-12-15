@@ -47,50 +47,58 @@ class Edupage:
         self.sessionid = sessionid
         self.api = APIEdupage()
 
-    def current_session_id(self, subdomain):
-        """Return the PHPSESSID this client would actually send to the school.
+    def current_session_id(self, subdomain, stale_id=None):
+        """Return the PHPSESSID this client would send to the school.
 
-        Not the last cookie in the jar: only a cookie that ``requests`` selects
-        for this host and path is a valid session for it. A rotated cookie for
-        another school must never be persisted as this school's session.
+        Only a cookie ``requests`` really selects for this host and path can be
+        this school's session. Resolution rules:
+
+        * exactly one value -> that value;
+        * several values, exactly one of them the id we just loaded -> that one
+          is stale (the SDK re-set it before the request), so the remaining
+          server value wins and only the stale cookie is dropped;
+        * anything else is ambiguous -> ``None``. Nothing else is deleted:
+          removing a live cookie would be worse than storing nothing.
         """
         url = f"https://{subdomain}.edupage.org/user"
         try:
             prepared = self.api.session.prepare_request(requests.Request("GET", url))
         except Exception:  # noqa: BLE001 - malformed subdomain means "unknown"
             return None
-        header = prepared.headers.get("Cookie")
+        header = prepared.headers.get("Cookie") or ""
         values = [
             value
-            for part in (header or "").split(";")
+            for part in header.split(";")
             for name, _, value in [part.strip().partition("=")]
             if name == "PHPSESSID" and value
         ]
+        if len(values) == 1:
+            return values[0]
         if not values:
             return None
-        if len(values) > 1:
-            # A rotation can leave a stale duplicate in the jar; the server sees
-            # several values for one name. Keep the newest and drop the rest so
-            # later requests are unambiguous.
-            self._dedupe_session_cookies(subdomain)
-        return values[-1]
+        if stale_id and stale_id in values:
+            remaining = [value for value in values if value != stale_id]
+            if len(remaining) == 1:
+                self._drop_cookie_value(subdomain, stale_id)
+                return remaining[0]
+        _LOGGER.debug(
+            "EDUPAGE %s PHPSESSID values for this school; treating it as ambiguous",
+            len(values),
+        )
+        return None
 
-    def _dedupe_session_cookies(self, subdomain) -> None:
-        """Keep only the most recently stored PHPSESSID for this school."""
+    def _drop_cookie_value(self, subdomain, value) -> None:
+        """Remove cookies with this exact value for this school only."""
         target = f"{subdomain}.edupage.org".casefold()
         jar = self.api.session.cookies
-        entries = [
-            cookie
-            for cookie in jar
-            if cookie.name == "PHPSESSID"
-            and target in (cookie.domain or "").casefold().lstrip(".")
-        ]
-        if len(entries) < 2:
-            return
-        keep = entries[-1]
-        for cookie in entries[:-1]:
-            if (cookie.domain, cookie.path) != (keep.domain, keep.path):
-                jar.clear(cookie.domain, cookie.path, cookie.name)
+        for cookie in [
+            item
+            for item in jar
+            if item.name == "PHPSESSID"
+            and item.value == value
+            and target in (item.domain or "").casefold().lstrip(".")
+        ]:
+            jar.clear(cookie.domain, cookie.path, cookie.name)
 
     def _load_session(self, subdomain, sessionid, username):
         """Reload a stored EduPage session synchronously."""

@@ -405,10 +405,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if cancelled.is_set():
             return None
 
-        async def persist_rotated_session() -> str | None:
+        async def persist_rotated_session(expected_stale: str | None) -> str | None:
             """Store the cookie this client actually holds for this school."""
             current_id = await hass.async_add_executor_job(
-                edupage.current_session_id, subdomain
+                edupage.current_session_id, subdomain, expected_stale
             )
             stored = entry.data.get(CONF_PHPSESSID)
             if current_id and current_id != stored:
@@ -433,7 +433,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await edupage.login(username, subdomain, session_id)
             # Checked before *and* after the context work: switch_to_child and
             # switch_to_school may rotate the cookie themselves.
-            await persist_rotated_session()
+            await persist_rotated_session(session_id)
             if cancelled.is_set():
                 return None
             student = await hass.async_add_executor_job(
@@ -447,7 +447,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 or str(student.person_id)
             )
             data = await _collect_data(edupage, student, student_name)
-            await persist_rotated_session()
+            await persist_rotated_session(session_id)
             return data
 
         except EdupageSessionExpired as e:

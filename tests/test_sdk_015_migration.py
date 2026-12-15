@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import requests
 import requests_mock
 from edupage_api import Edupage as SdkEdupage
 from edupage_api.people import EduStudent, Gender
@@ -1446,3 +1447,126 @@ async def test_service_aborted_before_the_write_sends_nothing(hass, monkeypatch)
 
     await asyncio.sleep(0.05)
     assert write_calls == [], "a write request went out after cancellation"
+
+
+def grade_page_stub(request, context):
+    return ".znamkyStudentViewer({\"vsetkyZnamky\": [], \"vsetkyUdalosti\": {\"edupage\": {}}});\r\n\t\t});\r\n\t\t</script>"
+
+
+def _apply_set_cookie(session, url, header_value):
+    """Let requests' own cookie parser apply a Set-Cookie header.
+
+    ``requests_mock`` returns canned responses without cookie handling, so the
+    test feeds the header through the same helper ``requests`` uses internally.
+    """
+    from http.client import HTTPMessage
+    from types import SimpleNamespace as _NS
+
+    message = HTTPMessage()
+    message["Set-Cookie"] = header_value
+
+    class _Raw:
+        _original_response = _NS(msg=message)
+
+    request = requests.Request("GET", url).prepare()
+    requests.cookies.extract_cookies_to_jar(session.cookies, request, _Raw())
+
+
+async def test_school_switch_rotates_cookie_end_to_end(hass, monkeypatch):
+    """Real SDK + simulated HTTP: the rotation must reach the next real request."""
+    from custom_components import homeassistantedupage as integration
+
+    backend = {"selected_child": CHILD_ID, "session": None}
+    accounts = _account_page((SCHOOL, [CHILD_ID, CHILD_ID + 1]))
+    sent_cookies = []
+
+    def switch_child(request, context):
+        # The school switch issues a new session id for the same login.
+        _apply_set_cookie(
+            backend["session"],
+            f"https://{SCHOOL}.edupage.org/login/switchchild",
+            f"PHPSESSID=rotated-session; Path=/; Domain={SCHOOL}.edupage.org",
+        )
+        return "OK"
+
+    def userhome(request, context):
+        sent_cookies.append(request.headers.get("Cookie", ""))
+        return _userhome(backend["selected_child"])
+
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    # Capture the wrapper the integration creates so the simulated server can
+    # set the cookie on the session that actually sends the requests.
+    created = {}
+    real_wrapper = integration.Edupage
+
+    def capturing_factory(*args, **kwargs):
+        wrapper = real_wrapper(*args, **kwargs)
+        created["wrapper"] = wrapper
+        backend["session"] = wrapper.api.session
+        return wrapper
+
+    monkeypatch.setattr(integration, "Edupage", capturing_factory)
+
+    entry_args = {
+        "version": 1,
+        "minor_version": 1,
+        "domain": DOMAIN,
+        "title": "EduPage",
+        "data": {
+            CONF_USERNAME: "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: "old-session",
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Child",
+        },
+        "source": "user",
+        "entry_id": "e2e-rotation",
+        "unique_id": "e2e-rotation",
+        "discovery_keys": set(),
+        "options": {},
+    }
+    if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+        entry_args["subentries_data"] = {}
+    entry = config_entries.ConfigEntry(**cast(Any, entry_args))
+    entry._async_set_state(
+        hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+    )
+
+    coordinator = None
+    try:
+        with requests_mock.Mocker() as http:
+            http.get(f"https://{SCHOOL}.edupage.org/portal/", text=accounts)
+            http.get(
+                f"https://{SCHOOL}.edupage.org/login/switchchild", text=switch_child
+            )
+            http.get(f"https://{SCHOOL}.edupage.org/user", text=userhome)
+            http.get(f"https://{SCHOOL}.edupage.org/znamky/", text=grade_page_stub)
+
+            with patch(
+                "homeassistant.config_entries.ConfigEntries.async_setup",
+                new=AsyncMock(return_value=True),
+            ):
+                await hass.config_entries.async_add(entry)
+            assert await integration.async_setup_entry(hass, entry) is True
+            coordinator = hass.data[DOMAIN][entry.entry_id]
+
+            await coordinator._async_update_data()
+            assert entry.data[CONF_PHPSESSID] == "rotated-session", (
+                "the rotated session id was not persisted"
+            )
+
+            sent_cookies.clear()
+            await coordinator._async_update_data()
+
+        assert sent_cookies, "no request reached /user on the follow-up fetch"
+        assert "rotated-session" in sent_cookies[-1]
+        assert "old-session" not in sent_cookies[-1]
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()

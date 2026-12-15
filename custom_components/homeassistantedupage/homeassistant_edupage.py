@@ -1,6 +1,8 @@
 import json
 import logging
 
+import requests
+
 from edupage_api import Edupage as APIEdupage
 from edupage_api import LoginSession
 from edupage_api.exceptions import (
@@ -46,22 +48,49 @@ class Edupage:
         self.api = APIEdupage()
 
     def current_session_id(self, subdomain):
-        """Return the PHPSESSID currently held by the HTTP client.
+        """Return the PHPSESSID this client would actually send to the school.
 
-        EduPage may rotate the session cookie (e.g. on a school switch). The
-        value used for the next request lives in the cookie jar, not in the
-        stored config entry.
+        Not the last cookie in the jar: only a cookie that ``requests`` selects
+        for this host and path is a valid session for it. A rotated cookie for
+        another school must never be persisted as this school's session.
         """
+        url = f"https://{subdomain}.edupage.org/user"
+        try:
+            prepared = self.api.session.prepare_request(requests.Request("GET", url))
+        except Exception:  # noqa: BLE001 - malformed subdomain means "unknown"
+            return None
+        header = prepared.headers.get("Cookie")
+        values = [
+            value
+            for part in (header or "").split(";")
+            for name, _, value in [part.strip().partition("=")]
+            if name == "PHPSESSID" and value
+        ]
+        if not values:
+            return None
+        if len(values) > 1:
+            # A rotation can leave a stale duplicate in the jar; the server sees
+            # several values for one name. Keep the newest and drop the rest so
+            # later requests are unambiguous.
+            self._dedupe_session_cookies(subdomain)
+        return values[-1]
+
+    def _dedupe_session_cookies(self, subdomain) -> None:
+        """Keep only the most recently stored PHPSESSID for this school."""
         target = f"{subdomain}.edupage.org".casefold()
-        matches = [
+        jar = self.api.session.cookies
+        entries = [
             cookie
-            for cookie in self.api.session.cookies
+            for cookie in jar
             if cookie.name == "PHPSESSID"
             and target in (cookie.domain or "").casefold().lstrip(".")
         ]
-        # A rotation may leave the previous cookie for the same name in the
-        # jar; the most recently stored one is the one actually sent.
-        return matches[-1].value if matches else None
+        if len(entries) < 2:
+            return
+        keep = entries[-1]
+        for cookie in entries[:-1]:
+            if (cookie.domain, cookie.path) != (keep.domain, keep.path):
+                jar.clear(cookie.domain, cookie.path, cookie.name)
 
     def _load_session(self, subdomain, sessionid, username):
         """Reload a stored EduPage session synchronously."""

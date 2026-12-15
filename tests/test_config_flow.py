@@ -247,7 +247,15 @@ async def test_options_flow_defaults_to_all_available_subjects(
     assert result["type"] is data_entry_flow.FlowResultType.FORM
     assert result["step_id"] == "init"
 
+    from voluptuous_serialize import convert
+    from homeassistant.helpers import config_validation as cv
+
+    # HA 2026 uses probatio; older supported HA uses voluptuous_serialize.
+    serialize = cv.probatio.to_field_list if hasattr(cv, "probatio") else convert
+    serialized = serialize(result["data_schema"], custom_serializer=cv.custom_serializer)
+    assert any(field["name"] == "hide_technical_notifications" for field in serialized)
     validated = result["data_schema"]({})
+    assert validated["hide_technical_notifications"] is True
     assert set(validated[CONF_SUBJECT_IDS]) == {"1", "2"}
 
 
@@ -271,7 +279,7 @@ async def test_options_flow_stores_selected_subjects(
     )
 
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {CONF_SUBJECT_IDS: ["2"]}
+    assert config_entry.options == {CONF_SUBJECT_IDS: ["2"], "hide_technical_notifications": True}
 
 
 async def test_options_flow_allows_empty_selection(
@@ -293,7 +301,7 @@ async def test_options_flow_allows_empty_selection(
     )
 
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {CONF_SUBJECT_IDS: []}
+    assert config_entry.options == {CONF_SUBJECT_IDS: [], "hide_technical_notifications": True}
 
 async def test_options_update_listener_reloads_entry(
         hass: HomeAssistant,

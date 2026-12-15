@@ -4,7 +4,9 @@ from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.helpers.start import async_at_started
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -15,6 +17,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .homeassistant_edupage import Edupage, EdupageSessionExpired
 from .entity_helpers import student_device_info
+from .learning_plans import (
+    CONF_HIDE_TECHNICAL,
+    entry_learning_cache,
+    raw_type,
+    session_fetch_lock,
+    visible_notifications,
+)
 from edupage_api.lunches import MealType
 from edupage_api.grades import Term
 from .const import (
@@ -303,10 +312,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     stored_student_name = entry.data.get(CONF_STUDENT_NAME)
     edupage = Edupage(hass=hass, sessionid=phpsessid)
     coordinator = None
+    fetch_lock = session_fetch_lock(hass, entry)
 
     try:
         # Session-only: loads the stored PHPSESSID, never prompts for 2FA again.
-        await edupage.login(username, subdomain, phpsessid)
+        async with fetch_lock:
+            await edupage.login(username, subdomain, phpsessid)
         _LOGGER.debug("INIT login_success (session reloaded)")
     except EdupageSessionExpired as e:
         _LOGGER.error("INIT stored session invalid/expired: %s", e)
@@ -318,10 +329,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.error("INIT session load failed: %s", e)
         return False
 
-    fetch_lock = asyncio.Lock()
+    learning_cache = entry_learning_cache(hass, entry)
+    first_fetch = True
+    startup_student = None
+
+    @callback
+    def fire_learning_event(kind, attributes):
+        hass.bus.async_fire(kind, {"entry_id": entry.entry_id, **attributes})
 
     async def fetch_data():
         """Fetch timetable, canteen and notification data for the student."""
+        nonlocal first_fetch, startup_student
         _LOGGER.debug("INIT called fetch_data")
 
         async with fetch_lock:
@@ -342,7 +360,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
                 student_name = student.name or stored_student_name or str(student.person_id)
 
-                return await _collect_data(edupage, student, student_name)
+                data = await _collect_data(edupage, student, student_name)
+                data["_learning_signals"] = [
+                    event for event in data.get("notifications", [])
+                    if raw_type(event) in ("h_dailyplan", "h_clearplany")
+                ]
+                if first_fetch:
+                    data.update(learning_cache.snapshot())
+                else:
+                    await learning_cache.update(
+                        edupage, student, data, dt_util.now(), fire_learning_event
+                    )
+                data["notifications"] = visible_notifications(
+                    data.get("notifications", []),
+                    entry.options.get(CONF_HIDE_TECHNICAL, True),
+                )
+                startup_student = student
+                first_fetch = False
+                return data
 
             except EdupageSessionExpired as e:
                 _LOGGER.error("INIT session expired during update: %s", e)
@@ -366,6 +401,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.edupage = edupage
     coordinator.fetch_lock = fetch_lock
+    coordinator.learning_cache = learning_cache
 
     try:
         hass.data[DOMAIN][entry.entry_id] = coordinator
@@ -391,6 +427,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _LOGGER.debug("INIT forwarded")
 
     await _setup_services(hass)
+
+    async def load_learning_plans():
+        async with fetch_lock:
+            data = dict(coordinator.data or {})
+            await learning_cache.update(
+                edupage, startup_student, data, dt_util.now(), fire_learning_event
+            )
+            coordinator.async_set_updated_data(data)
+
+    @callback
+    def load_learning_after_start(_hass):
+        task = hass.async_create_background_task(
+            load_learning_plans(), f"EduPage lesson plans {entry.entry_id}"
+        )
+        coordinator._startup_learning_plans_task = task
+
+        @callback
+        def cancel_learning():
+            task.cancel()
+
+        entry.async_on_unload(cancel_learning)
+
+    entry.async_on_unload(async_at_started(hass, load_learning_after_start))
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
@@ -582,6 +641,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload ConfigEntry."""
     _LOGGER.debug("INIT called async_unload_entry")
 
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    pending = getattr(coordinator, "_startup_learning_plans_task", None)
+    if isinstance(pending, asyncio.Task):
+        pending.cancel()
+        try:
+            await pending
+        except asyncio.CancelledError:
+            pass
+
     unload_results = await asyncio.gather(
         *(
             hass.config_entries.async_forward_entry_unload(entry, platform)
@@ -608,6 +676,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     deleted either way, and an orphaned session is not worth blocking removal
     for.
     """
+    hass.data.get(f"{DOMAIN}_learning_caches", {}).pop(entry.entry_id, None)
     phpsessid = entry.data.get(CONF_PHPSESSID)
     if not phpsessid:
         return

@@ -535,6 +535,10 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(
                 {
+                    vol.Optional(
+                        "hide_technical_notifications",
+                        default=self.config_entry.options.get("hide_technical_notifications", True),
+                    ): bool,
                     vol.Required(
                         CONF_SUBJECT_IDS,
                         default=selected_subject_ids,

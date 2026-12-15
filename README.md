@@ -225,6 +225,56 @@ initial_view: listWeek
 
 Replace the example entity ID with the calendar entity created on your system.
 
+### Learning content and subject plans (development)
+
+The read-only **Lessons** calendar (Czech: **Probírané učivo**) exposes each
+lesson with a teacher-entered topic, from 14 days ago through 7 days ahead.
+Its UID depends on the child, date, period and subject, so editing a topic does
+not create another event. Descriptions include parent-visible notes, teacher
+names and explicit attachment links; attachments are never downloaded.
+
+The **Subject plans** sensor exposes the latest actually taught topics for each
+assigned subject, with `last_taught` and `current_basis: latest_taught`. This is
+not a prediction of the teacher's progress. Period/chapter labels are retained
+when provided by EduPage; absent future dates or periods are not inferred.
+The SDK returns the full bounded subject plan; HA state only includes the
+current/latest taught topics to keep recorder attributes small.
+
+Plan sources load in the background after setup, then refresh approximately
+12-hourly (and when the date changes). Child/class-matched `h_dailyplan` and
+`h_clearplany` signals invalidate their respective caches during normal timeline
+polls. Batches are coalesced, with at least 2 minutes between successful reads
+and a 10-minute retry delay on failure. This does not introduce push delivery
+or a new timeline polling loop.
+
+The option **Hide technical h_* notifications** is enabled by default. These
+signals still invalidate caches, but are excluded from notification entities.
+Actual content changes after the initial successful snapshot fire
+`edupage_lesson_plan_updated`, containing `entry_id`, `student_id`,
+`student_name`, `subject_id`, `subject`, `date`, and a lesson `uid` or subject
+`plan_id`/`topic_id`. An undated subject topic has `date: null`; startup/reload
+does not replay old content as new events.
+
+Failures retain the last successful content with `data_stale: true` and
+`last_success`. A plan-source error does not discard grades, tasks or other
+sources and does not itself request reauthentication. Normal account-session
+validation still handles genuine account expiry. Empty published plan lists
+are valid empty calendars/sensors; unsupported response shapes remain marked
+stale rather than being misreported as a successful empty result.
+
+Limits: a maximum 32-day SDK range, 400 lessons, 40 assigned subject plans,
+300 topics per subject and 1,200 topics total; topic/note text is capped at
+2,000 characters. HA current-topic attributes have an approximately 10 KB
+content budget. Changed/oversized responses fail that source safely.
+
+Successful learning-plan snapshots survive config-entry reloads within the same
+HA process, scoped to the same entry/child/account/session. Reload forces a fresh
+read; if it fails, the previous content and success time remain with stale=true.
+Changing account/session binding or deleting the entry discards that cache. This
+is in-memory reload recovery, not persistent storage across Core restarts.
+Known SDK parser failures log a fixed reason code and safe explanatory message;
+arbitrary exception text and source contents remain excluded from diagnostics.
+
 ### Retrieving calendar events in an automation
 
 Use `calendar.get_events` when an automation needs more than the current or next event:

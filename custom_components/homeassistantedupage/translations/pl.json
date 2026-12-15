@@ -69,7 +69,8 @@
         "title": "Wybór przedmiotów",
         "description": "Wybierz przedmioty, dla których mają zostać utworzone sensory ocen. Nie wpłynie to na pozostałe sensory EduPage.",
         "data": {
-          "subject_ids": "Przedmioty"
+          "subject_ids": "Przedmioty",
+          "hide_technical_notifications": "Ukryj powiadomienia techniczne h_*"
         }
       }
     }
@@ -83,6 +84,18 @@
       "timetable_change": "Otrzymano zmianę w planie lekcji",
       "arrival_at_school": "Zarejestrowano przybycie do szkoły",
       "new_note": "Dodano nową uwagę lub pochwałę"
+    }
+  },
+  "entity": {
+    "calendar": {
+      "lessons": {
+        "name": "Tematy lekcji"
+      }
+    },
+    "sensor": {
+      "subject_plans": {
+        "name": "Plany nauczania"
+      }
     }
   }
 }

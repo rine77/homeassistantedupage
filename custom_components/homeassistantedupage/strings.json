@@ -69,7 +69,8 @@
         "title": "Select subjects",
         "description": "Select the subjects for which grade sensors should be created. Other EduPage sensors are not affected.",
         "data": {
-          "subject_ids": "Subjects"
+          "subject_ids": "Subjects",
+          "hide_technical_notifications": "Hide technical h_* notifications"
         }
       }
     }
@@ -83,6 +84,18 @@
       "timetable_change": "A timetable change was received",
       "arrival_at_school": "An arrival at school was recorded",
       "new_note": "A new behaviour note was received"
+    }
+  },
+  "entity": {
+    "calendar": {
+      "lessons": {
+        "name": "Lessons"
+      }
+    },
+    "sensor": {
+      "subject_plans": {
+        "name": "Subject plans"
+      }
     }
   }
 }

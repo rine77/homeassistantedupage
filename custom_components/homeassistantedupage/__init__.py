@@ -57,15 +57,6 @@ def _account_key(username: str) -> str:
     return str(username).casefold()
 
 
-def _known_sessions(hass: HomeAssistant) -> dict[str, set[str]]:
-    """Session ids observed for one login, including rotated-away ones.
-
-    Two entries of the same login may hold different cookie values after a
-    rotation; the set makes them recognisable as one server-side session.
-    """
-    return hass.data.setdefault(f"_{DOMAIN}_known_sessions", {})
-
-
 def _session_context_lock(hass: HomeAssistant, key: str) -> asyncio.Lock:
     """Share one in-process context lock across entries of the same account."""
     lock_key = hashlib.sha256(key.encode("utf-8")).hexdigest()
@@ -415,12 +406,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 _LOGGER.debug(
                     "EDUPAGE session id rotated; storing the new session id"
                 )
-                known = _known_sessions(hass).setdefault(
-                    _account_key(username), set()
-                )
-                known.add(current_id)
-                if stored:
-                    known.add(stored)
                 hass.config_entries.async_update_entry(
                     entry,
                     data={**entry.data, CONF_PHPSESSID: current_id},
@@ -806,13 +791,15 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         same login can hold different cookie values and still share one
         server-side session.
         """
-        related_ids = {phpsessid} | _known_sessions(hass).get(account_key, set())
+        # Conservative on purpose: any remaining entry of the same login may
+        # still use this server session. Whether two different cookie values
+        # belong to one session is not provable here, and a wrong logout breaks
+        # the surviving entry, so the session is left to expire instead.
         return [
             other
             for other in hass.config_entries.async_entries(DOMAIN)
             if other.entry_id != entry.entry_id
             and _account_key(other.data.get(CONF_USERNAME, "")) == account_key
-            and other.data.get(CONF_PHPSESSID) in related_ids
         ]
 
     # Fast path: nothing to invalidate while another entry still uses it.

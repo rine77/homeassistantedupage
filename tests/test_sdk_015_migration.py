@@ -1341,7 +1341,7 @@ async def test_refresh_uses_the_rotated_session_id(hass, monkeypatch):
 
 
 async def test_entries_with_rotated_cookies_share_lock_and_session(hass, monkeypatch):
-    """Two entries of one login must not run in parallel or log each other out."""
+    """QA-028-R1: fresh context, same login, different ids - no logout."""
     from custom_components import homeassistantedupage as integration
 
     lock = integration._session_context_lock(
@@ -1350,12 +1350,6 @@ async def test_entries_with_rotated_cookies_share_lock_and_session(hass, monkeyp
     assert lock is integration._session_context_lock(
         hass, integration._account_key("SYNTHETIC-parent")
     )
-
-    # The login rotated from "old" to "new": both ids belong to one session.
-    integration._known_sessions(hass)["synthetic-parent"] = {
-        "old-session",
-        "new-session",
-    }
 
     calls = []
 
@@ -1789,3 +1783,175 @@ async def test_path_prefix_cookie_is_kept_and_only_the_sent_one_is_dropped(hass)
     header = prepared.headers.get("Cookie", "")
     assert header.count("PHPSESSID=") == 1
     assert "new-value" in header
+
+
+async def test_removed_entry_does_not_stop_the_sibling_from_refreshing(
+    hass, monkeypatch
+):
+    """QA-028-R1: after removing A, B must still refresh (no logout)."""
+    from custom_components import homeassistantedupage as integration
+
+    calls = []
+
+    class FakeWrapper:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            calls.append("login")
+
+        async def logout(self):
+            calls.append("logout")
+
+        def _select_student_context(self, student_id, subdomain):
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        def current_session_id(self, subdomain, stale_id=None):
+            return None
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    def make_entry(entry_id, session_id):
+        args = {
+            "version": 1,
+            "minor_version": 1,
+            "domain": DOMAIN,
+            "title": f"EduPage {entry_id}",
+            "data": {
+                CONF_USERNAME: "synthetic-parent",
+                CONF_SUBDOMAIN: SCHOOL,
+                CONF_PHPSESSID: session_id,
+                CONF_STUDENT_ID: CHILD_ID,
+            },
+            "source": "user",
+            "entry_id": entry_id,
+            "unique_id": entry_id,
+            "discovery_keys": set(),
+            "options": {},
+        }
+        if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+            args["subentries_data"] = {}
+        entry = config_entries.ConfigEntry(**cast(Any, args))
+        entry._async_set_state(
+            hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+        )
+        return entry
+
+    entry_a = make_entry("entry-a", "old-session")
+    entry_b = make_entry("entry-b", "new-session")
+
+    coordinator_b = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            await hass.config_entries.async_add(entry_a)
+            await hass.config_entries.async_add(entry_b)
+
+        assert await integration.async_setup_entry(hass, entry_b) is True
+        coordinator_b = hass.data[DOMAIN][entry_b.entry_id]
+
+        await integration.async_remove_entry(hass, entry_a)
+        assert "logout" not in calls, "the shared session was logged out"
+
+        refreshed = await coordinator_b._async_update_data()
+        assert refreshed is not None
+    finally:
+        if coordinator_b is not None:
+            await coordinator_b.async_shutdown()
+
+
+async def test_refresh_stays_bound_to_the_configured_school(hass, monkeypatch):
+    """An existing entry never switches schools; it stays on its subdomain."""
+    from custom_components import homeassistantedupage as integration
+
+    other_school = "school-b"
+    api = _parent_api()
+    hosts: list[str] = []
+
+    def record(request, context):
+        hosts.append(request.url)
+        return _userhome()
+
+    # A cookie for another school must not be used for this entry.
+    api.session.cookies.set(
+        "PHPSESSID", "other-school-session", domain=f"{other_school}.edupage.org"
+    )
+
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    created = {}
+    real_wrapper = integration.Edupage
+
+    def capturing_factory(*args, **kwargs):
+        wrapper = real_wrapper(*args, **kwargs)
+        created["wrapper"] = wrapper
+        return wrapper
+
+    monkeypatch.setattr(integration, "Edupage", capturing_factory)
+
+    entry_args = {
+        "version": 1,
+        "minor_version": 1,
+        "domain": DOMAIN,
+        "title": "EduPage",
+        "data": {
+            CONF_USERNAME: "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: "stored-session",
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Child",
+        },
+        "source": "user",
+        "entry_id": "school-bound",
+        "unique_id": "school-bound",
+        "discovery_keys": set(),
+        "options": {},
+    }
+    if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+        entry_args["subentries_data"] = {}
+    entry = config_entries.ConfigEntry(**cast(Any, entry_args))
+    entry._async_set_state(
+        hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+    )
+
+    coordinator = None
+    try:
+        with requests_mock.Mocker() as http:
+            http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page((SCHOOL, [CHILD_ID])))
+            http.get(
+                f"https://{SCHOOL}.edupage.org/login/switchchild", text=lambda r, c: "OK"
+            )
+            http.get(f"https://{SCHOOL}.edupage.org/user", text=record)
+            http.get(f"https://{SCHOOL}.edupage.org/znamky/", text=grade_page_stub)
+            http.get(f"https://{other_school}.edupage.org/user", text=record)
+
+            with patch(
+                "homeassistant.config_entries.ConfigEntries.async_setup",
+                new=AsyncMock(return_value=True),
+            ):
+                await hass.config_entries.async_add(entry)
+            assert await integration.async_setup_entry(hass, entry) is True
+            coordinator = hass.data[DOMAIN][entry.entry_id]
+            await coordinator._async_update_data()
+
+        entry_hosts = {url.split("/")[2] for url in hosts}
+        assert entry_hosts == {f"{SCHOOL}.edupage.org"}
+        assert not any("edupageChange" in url for url in hosts)
+        # Nothing from the other school was persisted.
+        assert entry.data[CONF_PHPSESSID] == "stored-session"
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()

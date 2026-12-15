@@ -261,10 +261,14 @@ async def test_removal_keeps_a_session_a_sibling_entry_uses(hass: HomeAssistant)
     edupage_cls.assert_not_called()
 
 
-async def test_removal_logs_out_when_a_sibling_has_a_different_session(
+async def test_removal_keeps_the_session_while_a_sibling_of_the_login_exists(
     hass: HomeAssistant,
 ):
-    """A sibling on the same school but its own session is not a blocker."""
+    """A different cookie value cannot prove a different session.
+
+    Whether two ids belong to one server session is not knowable here, and a
+    wrong logout would break the surviving entry, so the session is left alone.
+    """
     from custom_components.homeassistantedupage import async_remove_entry
 
     removed = _entry(entry_id="entry_1", **{CONF_PHPSESSID: "mine"})
@@ -280,7 +284,7 @@ async def test_removal_logs_out_when_a_sibling_has_a_different_session(
     ):
         await async_remove_entry(hass, removed)
 
-    edupage.logout.assert_awaited_once_with()
+    edupage.logout.assert_not_awaited()
 
 
 async def test_removal_does_not_treat_itself_as_a_sibling(hass: HomeAssistant):

@@ -1955,3 +1955,146 @@ async def test_refresh_stays_bound_to_the_configured_school(hass, monkeypatch):
     finally:
         if coordinator is not None:
             await coordinator.async_shutdown()
+
+
+def _rotation_entry(
+    hass, entry_id, session_id, subdomain=SCHOOL, username="synthetic-parent"
+):
+    args = {
+        "version": 1,
+        "minor_version": 1,
+        "domain": DOMAIN,
+        "title": f"EduPage {entry_id}",
+        "data": {
+            CONF_USERNAME: username,
+            CONF_SUBDOMAIN: subdomain,
+            CONF_PHPSESSID: session_id,
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Child",
+        },
+        "source": "user",
+        "entry_id": entry_id,
+        "unique_id": entry_id,
+        "discovery_keys": set(),
+        "options": {},
+    }
+    if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+        args["subentries_data"] = {}
+    entry = config_entries.ConfigEntry(**cast(Any, args))
+    entry._async_set_state(
+        hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+    )
+    return entry
+
+
+async def test_rotation_is_passed_to_entries_of_the_same_session(hass, monkeypatch):
+    """Only entries that used the same previous id and host follow the rotation."""
+    from custom_components import homeassistantedupage as integration
+
+    class FakeWrapper:
+        rotated = False
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            return True
+
+        async def logout(self):
+            pass
+
+        def _select_student_context(self, student_id, subdomain):
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        def current_session_id(self, subdomain, stale_id=None):
+            return "rotated-session" if self.rotated else stale_id
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    def make_entry(entry_id, session_id):
+        args = {
+            "version": 1,
+            "minor_version": 1,
+            "domain": DOMAIN,
+            "title": entry_id,
+            "data": {
+                CONF_USERNAME: "synthetic-parent",
+                CONF_SUBDOMAIN: SCHOOL,
+                CONF_PHPSESSID: session_id,
+                CONF_STUDENT_ID: CHILD_ID,
+                CONF_STUDENT_NAME: "Child",
+            },
+            "source": "user",
+            "entry_id": entry_id,
+            "unique_id": entry_id,
+            "discovery_keys": set(),
+            "options": {},
+        }
+        if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+            args["subentries_data"] = {}
+        entry = config_entries.ConfigEntry(**cast(Any, args))
+        entry._async_set_state(
+            hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+        )
+        return entry
+
+    entry_a = make_entry("rot-a", "old-session")
+    entry_b = make_entry("rot-b", "old-session")
+    entry_c = make_entry("rot-c", "independent-session")
+
+    coordinator = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            for entry in (entry_a, entry_b, entry_c):
+                await hass.config_entries.async_add(entry)
+
+        FakeWrapper.rotated = True
+        assert await integration.async_setup_entry(hass, entry_a) is True
+        coordinator = hass.data[DOMAIN][entry_a.entry_id]
+
+        assert entry_a.data[CONF_PHPSESSID] == "rotated-session"
+        assert entry_b.data[CONF_PHPSESSID] == "rotated-session"
+        assert entry_c.data[CONF_PHPSESSID] == "independent-session"
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()
+
+
+async def test_session_update_does_not_reload_the_entry(hass, monkeypatch):
+    """An internal cookie update must not restart a healthy entry."""
+    from custom_components import homeassistantedupage as integration
+
+    entry = _rotation_entry(hass, "no-reload", "old-session")
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+
+    integration._store_session_id(hass, entry, "rotated-session")
+    await integration._async_update_listener(hass, entry)
+    assert reloads == [], "an internal session update reloaded the entry"
+    assert entry.data[CONF_PHPSESSID] == "rotated-session"
+
+    # Counter-probe: a real configuration change still reloads.
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_SUBDOMAIN: "other-school"}
+    )
+    await integration._async_update_listener(hass, entry)
+    assert reloads == [entry.entry_id]

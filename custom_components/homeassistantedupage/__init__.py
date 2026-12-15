@@ -317,11 +317,26 @@ async def _collect_data(edupage, student, student_name):
         "last_updated": datetime.now().isoformat(),
     }
 
+def _store_session_id(hass: HomeAssistant, target: ConfigEntry, new_id: str) -> None:
+    """Persist a rotated session id without reloading that entry."""
+    hass.data.setdefault(f"_{DOMAIN}_suppress_reload", set()).add(target.entry_id)
+    hass.config_entries.async_update_entry(
+        target, data={**target.data, CONF_PHPSESSID: new_id}
+    )
+
+
 async def _async_update_listener(
         hass: HomeAssistant,
         entry: ConfigEntry,
 ) -> None:
     """Reload the config entry when its options change."""
+    suppressed = hass.data.get(f"_{DOMAIN}_suppress_reload")
+    if suppressed and entry.entry_id in suppressed:
+        # Internal session-id update: the running coordinator already uses the
+        # new cookie, so a reload would only restart a healthy entry.
+        suppressed.discard(entry.entry_id)
+        _LOGGER.debug("INIT session update; skipping the reload")
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -368,10 +383,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session_context_lock = _session_context_lock(hass, _account_key(username))
     coordinator = None
 
+    async def persist_rotated_session(stored: str | None) -> str | None:
+        """Store the cookie this client holds and pass it to sister entries.
+
+        Only entries that provably used the same previous session - same
+        previous id, same target host - are updated. An independent session is
+        never merged into this one.
+        """
+        current_id = await hass.async_add_executor_job(
+            edupage.current_session_id, subdomain, stored
+        )
+        if not current_id or current_id == stored:
+            return current_id
+        _LOGGER.debug("EDUPAGE session id rotated; storing the new session id")
+        _store_session_id(hass, entry, current_id)
+        for other in hass.config_entries.async_entries(DOMAIN):
+            if other.entry_id == entry.entry_id:
+                continue
+            if other.data.get(CONF_SUBDOMAIN) != subdomain:
+                continue
+            if other.data.get(CONF_PHPSESSID) != stored:
+                continue
+            _store_session_id(hass, other, current_id)
+        return current_id
+
     try:
         # Session reload and every scoped read share a lock with sibling entries.
         async def initial_login():
             await edupage.login(username, subdomain, phpsessid)
+            await persist_rotated_session(phpsessid)
 
         await _start_session_context_operation(session_context_lock, initial_login)
         _LOGGER.debug("INIT login_success (session reloaded)")
@@ -395,22 +435,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         """
         if cancelled.is_set():
             return None
-
-        async def persist_rotated_session(expected_stale: str | None) -> str | None:
-            """Store the cookie this client actually holds for this school."""
-            current_id = await hass.async_add_executor_job(
-                edupage.current_session_id, subdomain, expected_stale
-            )
-            stored = entry.data.get(CONF_PHPSESSID)
-            if current_id and current_id != stored:
-                _LOGGER.debug(
-                    "EDUPAGE session id rotated; storing the new session id"
-                )
-                hass.config_entries.async_update_entry(
-                    entry,
-                    data={**entry.data, CONF_PHPSESSID: current_id},
-                )
-            return current_id
 
         try:
             # The stored id may have been updated by an earlier refresh.

@@ -46,9 +46,18 @@ def _class_ids_match(first, second) -> bool:
         return str(first) == str(second)
 
 
-def _session_context_lock(hass: HomeAssistant, sessionid: str) -> asyncio.Lock:
-    """Share one in-process context lock across entries using the same session."""
-    lock_key = hashlib.sha256(sessionid.encode("utf-8")).hexdigest()
+def _account_key(username: str, subdomain: str) -> str:
+    """Stable identity of an EduPage account, independent of the session id.
+
+    EduPage can rotate the session cookie. Keying the lock on the session id
+    would then split one server-side session into two lock domains.
+    """
+    return f"{str(username).casefold()}@{str(subdomain).casefold()}"
+
+
+def _session_context_lock(hass: HomeAssistant, key: str) -> asyncio.Lock:
+    """Share one in-process context lock across entries of the same account."""
+    lock_key = hashlib.sha256(key.encode("utf-8")).hexdigest()
     locks = hass.data.setdefault(f"_{DOMAIN}_session_context_locks", {})
     return locks.setdefault(lock_key, asyncio.Lock())
 
@@ -354,7 +363,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     student_id = entry.data[CONF_STUDENT_ID]
     stored_student_name = entry.data.get(CONF_STUDENT_NAME)
     edupage = Edupage(hass=hass, sessionid=phpsessid)
-    session_context_lock = _session_context_lock(hass, phpsessid)
+    session_context_lock = _session_context_lock(
+        hass, _account_key(username, subdomain)
+    )
     coordinator = None
 
     try:
@@ -386,6 +397,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return None
         try:
             await edupage.login(username, subdomain, phpsessid)
+            current_id = await hass.async_add_executor_job(
+                edupage.current_session_id, subdomain
+            )
+            if current_id and current_id != phpsessid:
+                _LOGGER.debug(
+                    "EDUPAGE session id rotated; storing the new session id"
+                )
+                hass.config_entries.async_update_entry(
+                    entry,
+                    data={**entry.data, CONF_PHPSESSID: current_id},
+                )
             if cancelled.is_set():
                 return None
             student = await hass.async_add_executor_job(
@@ -747,26 +769,47 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if not phpsessid:
         return
 
-    siblings = [
-        other
-        for other in hass.config_entries.async_entries(DOMAIN)
-        if other.entry_id != entry.entry_id
-        and other.data.get(CONF_PHPSESSID) == phpsessid
-    ]
-    if siblings:
+    def _siblings() -> list:
+        return [
+            other
+            for other in hass.config_entries.async_entries(DOMAIN)
+            if other.entry_id != entry.entry_id
+            and other.data.get(CONF_PHPSESSID) == phpsessid
+        ]
+
+    # Fast path: nothing to invalidate while another entry still uses it.
+    if _siblings():
         _LOGGER.debug(
-            "INIT keeping the EduPage session; %s other entr%s still uses it",
-            len(siblings),
-            "y" if len(siblings) == 1 else "ies",
+            "INIT keeping the EduPage session; other entries still use it"
         )
         return
 
     edupage = Edupage(hass=hass, sessionid=phpsessid)
-    try:
+    lock = _session_context_lock(
+        hass,
+        _account_key(entry.data[CONF_USERNAME], entry.data[CONF_SUBDOMAIN]),
+    )
+
+    async def invalidate() -> None:
+        # Re-check inside the lock: a sibling entry may have appeared or the
+        # remaining entry may be the only user of this session.
+        siblings = _siblings()
+        if siblings:
+            _LOGGER.debug(
+                "INIT keeping the EduPage session; %s other entr%s still uses it",
+                len(siblings),
+                "y" if len(siblings) == 1 else "ies",
+            )
+            return
         await edupage.login(
             entry.data[CONF_USERNAME], entry.data[CONF_SUBDOMAIN], phpsessid
         )
         await edupage.logout()
+
+    try:
+        # Login and logout must not interleave with a running refresh or a
+        # service call that still uses this session.
+        await _start_session_context_operation(lock, invalidate)
         _LOGGER.debug("INIT EduPage session invalidated on entry removal")
     except Exception as e:  # noqa: BLE001
         _LOGGER.debug("INIT could not invalidate the EduPage session: %s", e)

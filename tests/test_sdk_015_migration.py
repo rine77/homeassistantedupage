@@ -8,7 +8,7 @@ from datetime import date
 from inspect import signature
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import requests_mock
@@ -905,3 +905,310 @@ async def test_refresh_recovers_after_a_cancelled_update(hass, monkeypatch):
 
 def refined_has_student(data) -> bool:
     return isinstance(data, dict) and "student" in data
+
+
+async def test_real_sdk_reports_the_rotated_session_cookie(hass):
+    """A Set-Cookie rotation must be visible to the integration.
+
+    The header is parsed by ``requests``' own cookie handling into the SDK
+    client's jar - the same path a real server response takes.
+    """
+    from http.client import HTTPMessage
+    from types import SimpleNamespace as _NS
+
+    import requests.cookies
+
+    api = _parent_api()
+    wrapper = _sdk_wrapper(api)
+    wrapper.hass = hass
+
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(f"https://{SCHOOL}.edupage.org/user", text=_userhome())
+        await wrapper.login("synthetic-parent-Rodic", SCHOOL, "stored-session")
+    assert wrapper.current_session_id(SCHOOL) == "stored-session"
+
+    message = HTTPMessage()
+    message["Set-Cookie"] = (
+        f"PHPSESSID=rotated-session; Path=/; Domain={SCHOOL}.edupage.org"
+    )
+
+    class _Raw:
+        _original_response = _NS(msg=message)
+
+    request = requests.Request(
+        "GET", f"https://{SCHOOL}.edupage.org/user"
+    ).prepare()
+    requests.cookies.extract_cookies_to_jar(api.session.cookies, request, _Raw())
+
+    rotated = await hass.async_add_executor_job(wrapper.current_session_id, SCHOOL)
+    assert rotated == "rotated-session"
+
+
+def test_lock_domain_survives_a_session_id_rotation(hass):
+    """Rotating the cookie must not split one account into two locks."""
+    from custom_components.homeassistantedupage import (
+        _account_key,
+        _session_context_lock,
+    )
+
+    key = _account_key("Parent@Example.org", SCHOOL)
+    before = _session_context_lock(hass, key)
+    # A rotated PHPSESSID is not part of the lock key.
+    after = _session_context_lock(hass, _account_key("parent@example.org", SCHOOL))
+    assert before is after
+
+
+async def test_rotated_session_id_is_persisted_to_the_entry(hass, monkeypatch):
+    """The next start must use the rotated session id, not a stale one."""
+    from custom_components import homeassistantedupage as integration
+
+    monkeypatch.setattr(Wrapper, "login", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        Wrapper,
+        "current_session_id",
+        lambda self, subdomain: "rotated-session",
+    )
+    monkeypatch.setattr(
+        Wrapper,
+        "_select_student_context",
+        lambda self, student_id, subdomain: SimpleNamespace(
+            person_id=student_id, name="Child"
+        ),
+    )
+    monkeypatch.setattr(
+        integration,
+        "_collect_data",
+        AsyncMock(return_value={"student": {"id": CHILD_ID}}),
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    entry_args = {
+        "version": 1,
+        "minor_version": 1,
+        "domain": DOMAIN,
+        "title": "EduPage",
+        "data": {
+            CONF_USERNAME: "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: "stored-session",
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Child",
+        },
+        "source": "user",
+        "entry_id": "rotation",
+        "unique_id": "rotation",
+        "discovery_keys": set(),
+        "options": {},
+    }
+    if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+        entry_args["subentries_data"] = {}
+    entry = config_entries.ConfigEntry(**cast(Any, entry_args))
+    entry._async_set_state(
+        hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+    )
+
+    coordinator = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            await hass.config_entries.async_add(entry)
+        assert await integration.async_setup_entry(hass, entry) is True
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+        await coordinator._async_update_data()
+        assert entry.data[CONF_PHPSESSID] == "rotated-session"
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()
+
+
+async def test_remove_entry_waits_for_a_running_operation(hass, monkeypatch):
+    """Logout must not interleave with SDK work that still uses the session."""
+    from custom_components import homeassistantedupage as integration
+
+    calls = []
+
+    class FakeWrapper:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            calls.append("login")
+
+        async def logout(self):
+            calls.append("logout")
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+
+    entry_args = {
+        "version": 1,
+        "minor_version": 1,
+        "domain": DOMAIN,
+        "title": "EduPage",
+        "data": {
+            CONF_USERNAME: "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: "shared-session",
+            CONF_STUDENT_ID: CHILD_ID,
+        },
+        "source": "user",
+        "entry_id": "remove-lock",
+        "unique_id": "remove-lock",
+        "discovery_keys": set(),
+        "options": {},
+    }
+    if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
+        entry_args["subentries_data"] = {}
+    entry = config_entries.ConfigEntry(**cast(Any, entry_args))
+
+    lock = integration._session_context_lock(
+        hass, integration._account_key("synthetic-parent", SCHOOL)
+    )
+    release = asyncio.Event()
+
+    async def running_operation():
+        async with lock:
+            await release.wait()
+
+    task = asyncio.create_task(running_operation())
+    await asyncio.sleep(0)  # let it take the lock
+    assert lock.locked()
+
+    removal = asyncio.create_task(integration.async_remove_entry(hass, entry))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert calls == [], "logout ran while the session lock was held"
+
+    release.set()
+    await asyncio.wait_for(removal, timeout=2)
+    await asyncio.wait_for(task, timeout=2)
+    assert calls == ["login", "logout"]
+
+
+async def _service_coordinator(hass, *, context_error=None):
+    """Register services and a coordinator stub for service-level tests."""
+    from custom_components import homeassistantedupage as integration
+
+    write_calls = []
+
+    class FakeEdupage:
+        def _select_student_context(self, student_id, subdomain):
+            if context_error is not None:
+                raise context_error
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        async def choose_meal(self, meal, number):
+            write_calls.append(("choose_meal", meal, number))
+
+        async def sign_off_meal(self, meal):
+            write_calls.append(("sign_off_meal", meal))
+
+        async def rate_meal(self, rating, quantity, quality):
+            write_calls.append(("rate_meal", rating, quantity, quality))
+
+        async def send_message(self, recipients, body):
+            write_calls.append(("send_message", recipients, body))
+
+    menu = SimpleNamespace(number="1", rating=SimpleNamespace(), title="Menu")
+    meal = SimpleNamespace(
+        meal_type=integration.MEAL_TYPES["lunch"], menus=[menu], title="Meal"
+    )
+    from datetime import date as _date
+
+    today = _date(2026, 12, 15)
+    coordinator = SimpleNamespace(
+        data={"canteen_menu": {today: [meal]}},
+        edupage=FakeEdupage(),
+        fetch_lock=asyncio.Lock(),
+        session_context_lock=asyncio.Lock(),
+        student_id=CHILD_ID,
+        subdomain=SCHOOL,
+        async_request_refresh=AsyncMock(),
+    )
+    hass.data.setdefault(DOMAIN, {})["svc-entry"] = coordinator
+    integration._services_ready = False
+    await integration._setup_services(hass)
+    return coordinator, write_calls, today
+
+
+async def test_choose_meal_service_writes_in_the_verified_context(hass):
+    from custom_components import homeassistantedupage as integration
+
+    coordinator, write_calls, today = await _service_coordinator(hass)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "choose_meal",
+        {
+            "entry_id": "svc-entry",
+            "date": today.isoformat(),
+            "meal_type": "lunch",
+            "number": 2,
+        },
+        blocking=True,
+    )
+
+    assert write_calls == [("choose_meal", coordinator.data["canteen_menu"][today][0], 2)]
+    coordinator.async_request_refresh.assert_awaited()
+
+
+async def test_meal_service_does_not_write_when_the_context_fails(hass):
+    from custom_components import homeassistantedupage as integration
+
+    _coordinator, write_calls, today = await _service_coordinator(
+        hass, context_error=RuntimeError("context unknown")
+    )
+
+    with pytest.raises(RuntimeError):
+        await hass.services.async_call(
+            DOMAIN,
+            "sign_off_meal",
+            {
+                "entry_id": "svc-entry",
+                "date": today.isoformat(),
+                "meal_type": "lunch",
+            },
+            blocking=True,
+        )
+
+    assert write_calls == []
+
+
+async def test_service_waits_for_a_running_refresh(hass):
+    """A write must not interleave with a refresh of the same session."""
+    from custom_components import homeassistantedupage as integration
+
+    coordinator, write_calls, today = await _service_coordinator(hass)
+    order = []
+
+    async def busy_refresh():
+        async with coordinator.fetch_lock:
+            order.append("refresh-start")
+            await asyncio.sleep(0.05)
+            order.append("refresh-end")
+
+    refresh = asyncio.create_task(busy_refresh())
+    await asyncio.sleep(0)  # refresh holds fetch_lock
+
+    service = asyncio.create_task(
+        hass.services.async_call(
+            DOMAIN,
+            "choose_meal",
+            {
+                "entry_id": "svc-entry",
+                "date": today.isoformat(),
+                "meal_type": "lunch",
+                "number": 1,
+            },
+            blocking=True,
+        )
+    )
+    await asyncio.sleep(0.01)
+    assert write_calls == [], "service wrote while the refresh held the lock"
+
+    await asyncio.wait_for(refresh, timeout=2)
+    await asyncio.wait_for(service, timeout=2)
+    assert write_calls and order == ["refresh-start", "refresh-end"]

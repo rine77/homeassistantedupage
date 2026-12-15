@@ -45,6 +45,24 @@ class Edupage:
         self.sessionid = sessionid
         self.api = APIEdupage()
 
+    def current_session_id(self, subdomain):
+        """Return the PHPSESSID currently held by the HTTP client.
+
+        EduPage may rotate the session cookie (e.g. on a school switch). The
+        value used for the next request lives in the cookie jar, not in the
+        stored config entry.
+        """
+        target = f"{subdomain}.edupage.org".casefold()
+        matches = [
+            cookie
+            for cookie in self.api.session.cookies
+            if cookie.name == "PHPSESSID"
+            and target in (cookie.domain or "").casefold().lstrip(".")
+        ]
+        # A rotation may leave the previous cookie for the same name in the
+        # jar; the most recently stored one is the one actually sent.
+        return matches[-1].value if matches else None
+
     def _load_session(self, subdomain, sessionid, username):
         """Reload a stored EduPage session synchronously."""
         login = LoginSession(self.api)

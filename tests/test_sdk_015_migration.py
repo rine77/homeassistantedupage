@@ -2542,3 +2542,159 @@ async def test_reauth_reload_still_works_for_a_loaded_entry(hass, monkeypatch):
     # No marker involved: a plain reload (as the reauth path performs it).
     await integration._async_update_listener(hass, entry)
     assert reloads == [entry.entry_id]
+
+
+async def test_two_rotations_in_one_refresh_reach_the_sibling(hass, monkeypatch):
+    """A -> B -> C within one refresh must end on C for the shared entries."""
+    from custom_components import homeassistantedupage as integration
+
+    class FakeWrapper:
+        def __init__(self, *args, **kwargs):
+            self.calls = 0
+
+        async def login(self, username, subdomain, sessionid):
+            return True
+
+        async def logout(self):
+            pass
+
+        def _select_student_context(self, student_id, subdomain):
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        def current_session_id(self, subdomain, stale_id=None):
+            # Two rotations in the same run: first B, then C.
+            self.calls += 1
+            return ["b-session", "c-session", "c-session"][min(self.calls, 3) - 1]
+
+    monkeypatch.setattr(integration, "Edupage", FakeWrapper)
+    monkeypatch.setattr(
+        integration, "_collect_data", AsyncMock(return_value={"student": {}})
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=None)
+    )
+
+    entry_a = _rotation_entry(hass, "hop-a", "a-session")
+    entry_b = _rotation_entry(hass, "hop-b", "a-session")
+    entry_c = _rotation_entry(hass, "hop-c", "independent")
+
+    coordinator = None
+    try:
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_setup",
+            new=AsyncMock(return_value=True),
+        ):
+            for entry in (entry_a, entry_b, entry_c):
+                await hass.config_entries.async_add(entry)
+        assert await integration.async_setup_entry(hass, entry_a) is True
+        coordinator = hass.data[DOMAIN][entry_a.entry_id]
+        await coordinator._async_update_data()
+
+        assert entry_a.data[CONF_PHPSESSID] == "c-session"
+        assert entry_b.data[CONF_PHPSESSID] == "c-session"
+        assert entry_c.data[CONF_PHPSESSID] == "independent"
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()
+
+
+async def test_service_uses_the_stored_session_before_the_next_refresh(
+    hass, monkeypatch
+):
+    """A write after a rotation must reach the server with the current cookie."""
+    from datetime import date as _date
+
+    from custom_components import homeassistantedupage as integration
+
+    logins = []
+    writes = []
+
+    class FakeEdupage:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def login(self, username, subdomain, sessionid):
+            logins.append(sessionid)
+
+        def _select_student_context(self, student_id, subdomain):
+            return SimpleNamespace(person_id=student_id, name="Child")
+
+        async def choose_meal(self, meal, number):
+            writes.append((meal.title, number, logins[-1] if logins else None))
+
+    entry = _rotation_entry(hass, "svc-rotated", "old-session")
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+    _mark_loaded(hass, entry)
+
+    menu = SimpleNamespace(number="1", rating=None, title="Menu")
+    meal = SimpleNamespace(
+        meal_type=integration.MEAL_TYPES["lunch"], menus=[menu], title="Meal"
+    )
+    today = _date(2026, 12, 15)
+    coordinator = SimpleNamespace(
+        data={"canteen_menu": {today: [meal]}},
+        edupage=FakeEdupage(),
+        fetch_lock=asyncio.Lock(),
+        session_context_lock=asyncio.Lock(),
+        student_id=CHILD_ID,
+        subdomain=SCHOOL,
+        username="synthetic-parent",
+        config_entry=entry,
+        async_request_refresh=AsyncMock(),
+    )
+    hass.data.setdefault(DOMAIN, {})["svc-rotated"] = coordinator
+    integration._services_ready = False
+    await integration._setup_services(hass)
+
+    # Another entry rotated the shared session and stored the new id.
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_PHPSESSID: "rotated-session"}
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        "choose_meal",
+        {
+            "entry_id": "svc-rotated",
+            "date": today.isoformat(),
+            "meal_type": "lunch",
+            "number": 3,
+        },
+        blocking=True,
+    )
+
+    assert logins == ["rotated-session"], "the client kept the old cookie"
+    assert writes == [("Meal", 3, "rotated-session")]
+
+
+async def test_unchanged_session_id_leaves_no_marker(hass, monkeypatch):
+    """Writing the same id must not suppress a later, real reload."""
+    from custom_components import homeassistantedupage as integration
+
+    reloads = []
+
+    async def fake_reload(entry_id, **kwargs):
+        reloads.append(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_reload", fake_reload)
+
+    entry = _rotation_entry(hass, "unchanged-id", "same-session")
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_setup",
+        new=AsyncMock(return_value=True),
+    ):
+        await hass.config_entries.async_add(entry)
+    _mark_loaded(hass, entry)
+
+    integration._store_session_id(hass, entry, "same-session")
+    assert not hass.data.get(f"_{DOMAIN}_suppress_reload")
+
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_SUBDOMAIN: "other-school"}
+    )
+    await integration._async_update_listener(hass, entry)
+    assert reloads == [entry.entry_id]

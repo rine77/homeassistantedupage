@@ -100,7 +100,18 @@ async def _start_session_context_operation(lock, operation, on_cancel=None):
 
 
 async def _select_coordinator_context(hass: HomeAssistant, coordinator) -> None:
-    """Re-establish the coordinator's configured identity before service calls."""
+    """Re-establish the configured identity before a service call.
+
+    The session cookie may have been rotated by another entry since this
+    coordinator last refreshed, so the client is reloaded with the currently
+    stored id before the child context is selected.
+    """
+    entry = getattr(coordinator, "config_entry", None)
+    session_id = (entry.data or {}).get(CONF_PHPSESSID) if entry is not None else None
+    if session_id:
+        await coordinator.edupage.login(
+            coordinator.username, coordinator.subdomain, session_id
+        )
     await hass.async_add_executor_job(
         coordinator.edupage._select_student_context,
         coordinator.student_id,
@@ -326,6 +337,9 @@ def _store_session_id(
     other keys), so the listener only skips *this* change and never masks a
     later real configuration change.
     """
+    if target.data.get(CONF_PHPSESSID) == new_id:
+        # Nothing changed: do not leave a marker behind for a non-update.
+        return
     loaded = hass.config_entries.async_get_entry(target.entry_id)
     if suppress and loaded is not None and loaded.state is ConfigEntryState.LOADED:
         # Only a loaded entry has a listener that can consume the marker. A
@@ -422,7 +436,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = None
 
     async def persist_rotated_session(
-        stored: str | None, *, suppress_reload: bool = True
+        *, suppress_reload: bool = True
     ) -> str | None:
         """Store the cookie this client holds and pass it to sister entries.
 
@@ -430,6 +444,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         previous id, same target host - are updated. An independent session is
         never merged into this one.
         """
+        # Read the baseline now: a previous rotation inside the same refresh
+        # has already moved the stored value to the next hop.
+        stored = entry.data.get(CONF_PHPSESSID) or phpsessid
         current_id = await hass.async_add_executor_job(
             edupage.current_session_id, subdomain, stored
         )
@@ -458,7 +475,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await edupage.login(username, subdomain, current)
             # The update listener is not registered yet during setup, so no
             # suppression marker is set here.
-            await persist_rotated_session(current, suppress_reload=False)
+            await persist_rotated_session(suppress_reload=False)
 
         await _start_session_context_operation(session_context_lock, initial_login)
         _LOGGER.debug("INIT login_success (session reloaded)")
@@ -489,7 +506,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await edupage.login(username, subdomain, session_id)
             # Checked before *and* after the context work: switch_to_child and
             # switch_to_school may rotate the cookie themselves.
-            await persist_rotated_session(session_id)
+            await persist_rotated_session()
             if cancelled.is_set():
                 return None
             student = await hass.async_add_executor_job(
@@ -497,7 +514,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             # A rotation confirmed by the context call is stored even if the
             # caller was cancelled meanwhile - nothing is published either way.
-            await persist_rotated_session(session_id)
+            await persist_rotated_session()
             if cancelled.is_set():
                 return None
             student_name = (
@@ -506,7 +523,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 or str(student.person_id)
             )
             data = await _collect_data(edupage, student, student_name)
-            await persist_rotated_session(session_id)
+            await persist_rotated_session()
             return data
 
         except EdupageSessionExpired as e:
@@ -553,6 +570,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.fetch_lock = fetch_lock
     setattr(coordinator, "session_context_lock", session_context_lock)
     setattr(coordinator, "student_id", student_id)
+    setattr(coordinator, "username", username)
     setattr(coordinator, "subdomain", subdomain)
 
     try:

@@ -336,7 +336,10 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         PHPSESSID and reloads the config entry. Completed as a reauthentication.
         """
         self._reauth = True
-        return await self.async_step_reconfigure(user_input)
+        # Home Assistant starts a reauth flow with the stored entry data as
+        # ``user_input``. That data has no password, so it must not be treated
+        # as a submitted form - show the form instead.
+        return await self.async_step_reconfigure(None)
 
     async def async_step_reconfigure(self, user_input=None):
         """Re-login to refresh an expired stored session.
@@ -354,6 +357,11 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._reconfig_entry = entry
         errors = {}
         second_factor = None
+
+        if user_input is not None and CONF_PASSWORD not in user_input:
+            # Guard against a payload that is not a submitted form (e.g. the
+            # stored entry data handed over by the reauth machinery).
+            user_input = None
 
         if user_input is not None:
             username = user_input.get(CONF_USERNAME) or entry.data[CONF_USERNAME]

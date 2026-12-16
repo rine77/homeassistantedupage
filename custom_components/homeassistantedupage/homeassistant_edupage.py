@@ -310,17 +310,19 @@ class Edupage:
 
         try:
             server_child_id = (self.api.data or {}).get("loggedChild")
-            if isinstance(server_child_id, bool) or not isinstance(
-                server_child_id, (int, str)
-            ):
-                raise ValueError("invalid server child identifier")
-            server_child_id = int(server_child_id)
+            selected_child_id = getattr(self.api, "_selected_child_id", None)
             if (
-                server_child_id != child.person_id
-                or self.api._selected_child_id != child.person_id
+                selected_child_id != child.person_id
                 or str(self.api.subdomain).casefold() != str(subdomain).casefold()
             ):
                 raise ValueError("EduPage selected a different child context")
+            if server_child_id is not None:
+                if isinstance(server_child_id, bool) or not isinstance(
+                    server_child_id, (int, str)
+                ):
+                    raise ValueError("invalid server child identifier")
+                if int(server_child_id) != child.person_id:
+                    raise ValueError("EduPage selected a different child context")
 
             students = self.api.get_students() or []
             matching_students = [

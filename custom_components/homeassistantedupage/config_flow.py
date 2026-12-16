@@ -7,6 +7,7 @@ from edupage_api import Edupage
 from edupage_api.exceptions import (
     BadCredentialsException,
     CaptchaException,
+    NotParentException,
     RequestError,
     RetryLaterException,
     SecondFactorFailedException,
@@ -273,10 +274,39 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders=placeholders,
         )
 
-    async def _finalize_setup(self, api, user_input):
-        """Fetch students and advance to the student-selection step."""
+    async def _async_pickable_students(self, api, subdomain):
+        """Return the accounts this config entry may be created for.
+
+        ``api.get_students()`` is the DBI class roster, not the list of the
+        account's children: for a parent account it can contain classmates.
+        A config entry is always bound to one child of the configured school,
+        so the picker must use the account's own children there. Student
+        accounts have no children and keep the roster path. A failing or empty
+        child list never falls back to the class roster.
+
+        A foreign entry chosen here is rejected by the child-context check
+        *before* the switch ("Unable to establish ..."). That message differs
+        from the one reported after a switch ("Unable to verify ..."), so the
+        picker is its own defect, not the cause of a child-context report.
+        """
         try:
+            children = await self.hass.async_add_executor_job(api.get_children)
+        except NotParentException:
             students = await self.hass.async_add_executor_job(api.get_students)
+            return list(students or [])
+
+        return [
+            child
+            for child in children or []
+            if str(child.subdomain).casefold() == str(subdomain).casefold()
+        ]
+
+    async def _finalize_setup(self, api, user_input):
+        """Fetch the selectable accounts and advance to the student step."""
+        try:
+            students = await self._async_pickable_students(
+                api, user_input[CONF_SUBDOMAIN]
+            )
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Failed to fetch students after login")
             return self.async_abort(reason="cannot_connect")

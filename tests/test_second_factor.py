@@ -17,6 +17,7 @@ from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 
 from edupage_api.exceptions import (
+    NotParentException,
     RequestError,
     RetryLaterException,
     SecondFactorFailedException,
@@ -62,6 +63,8 @@ def _api(challenge, logged_in=True):
     api.login.return_value = challenge
     api.session.cookies.get_dict.return_value = {"PHPSESSID": "phpsess_123"}
     api.get_students.return_value = _student()
+    # A student account has no children: the picker keeps the roster path.
+    api.get_children.side_effect = NotParentException()
     return api
 
 

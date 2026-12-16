@@ -13,6 +13,7 @@ import pytest
 from inspect import signature
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.core import HomeAssistant
+from edupage_api.exceptions import NotParentException
 
 from custom_components.homeassistantedupage.const import (
     CONF_PHPSESSID,
@@ -55,6 +56,8 @@ def _api_logged_in():
     api.login.return_value = None  # no 2FA required
     api.session.cookies.get_dict.return_value = {"PHPSESSID": "phpsess_123"}
     api.get_students.return_value = _student()
+    # A student account has no children: the picker falls back to the roster.
+    api.get_children.side_effect = NotParentException()
     return api
 
 

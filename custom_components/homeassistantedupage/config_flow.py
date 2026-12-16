@@ -280,10 +280,14 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         ``api.get_students()`` is the DBI class roster, not the list of the
         account's children: for a parent account it can contain classmates.
         A config entry is always bound to one child of the configured school,
-        so the picker must use the account's own children there
-        (homeassistantedupage#187). Student accounts have no children and keep
-        the roster path. A failing or empty child list never falls back to the
-        class roster.
+        so the picker must use the account's own children there. Student
+        accounts have no children and keep the roster path. A failing or empty
+        child list never falls back to the class roster.
+
+        A foreign entry chosen here is rejected by the child-context check
+        *before* the switch ("Unable to establish ..."). That message differs
+        from the one reported after a switch ("Unable to verify ..."), so the
+        picker is its own defect, not the cause of a child-context report.
         """
         try:
             children = await self.hass.async_add_executor_job(api.get_children)

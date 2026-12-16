@@ -1,11 +1,14 @@
 """Config-flow student picker: only the account's own children may be offered.
 
-The picker asks ``api.get_students()``, which is the DBI student list ("students
-in your class"). For a parent account that list is a *class* roster, while the
-child-context verification later resolves the chosen id against
-``api.get_children()``. Both sets are not the same, so a classmate can be
-offered and then fail during setup with the same user-facing message as a
-genuine child-context problem.
+The picker asked ``api.get_students()``, which is the DBI student list
+("students in your class"). For a parent account that list is a *class* roster,
+while the child-context verification resolves the chosen id against
+``api.get_children()``. Both sets are not the same, so a classmate could be
+offered and selected; setup then rejects it *before* the child switch with
+"Unable to establish the configured EduPage child context". That is a different
+message and a different place than the failure reported after a switch
+("Unable to verify the configured EduPage child context"), so this picker
+contract is tracked on its own.
 
 These tests pin the picker contract, independent of #185:
 

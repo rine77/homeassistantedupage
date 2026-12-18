@@ -2,10 +2,12 @@ import logging
 import asyncio
 import hashlib
 from datetime import datetime, timedelta
+from functools import partial
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -111,22 +113,37 @@ async def _select_verified_student_context(hass, edupage, student_id, subdomain)
         edupage.verify_server_marker = previous_verification
 
 
-async def _select_coordinator_context(hass: HomeAssistant, coordinator) -> None:
-    """Re-establish the configured identity before a service call.
+async def _require_direct_student_for_write(hass: HomeAssistant, coordinator) -> None:
+    """Require fresh direct-student identity under the service's session lock.
 
     The session cookie may have been rotated by another entry since this
     coordinator last refreshed, so the client is reloaded with the currently
-    stored id before the child context is selected.
+    stored id before verifying the student and school.
     """
     entry = getattr(coordinator, "config_entry", None)
     session_id = (entry.data or {}).get(CONF_PHPSESSID) if entry is not None else None
-    if session_id:
+    message = (
+        "EduPage write services require a verified direct student account. "
+        "Parent and unverified accounts cannot use them."
+    )
+    if not session_id:
+        raise ServiceValidationError(message)
+    try:
         await coordinator.edupage.login(
             coordinator.username, coordinator.subdomain, session_id
         )
-    await _select_verified_student_context(
-        hass, coordinator.edupage, coordinator.student_id, coordinator.subdomain
-    )
+        await hass.async_add_executor_job(
+            partial(
+                coordinator.edupage._select_student_context,
+                coordinator.student_id,
+                coordinator.subdomain,
+                direct_student_only=True,
+            )
+        )
+    except EdupageSessionExpired:
+        raise  # Keep the existing, actionable re-authentication error.
+    except UpdateFailed as exc:
+        raise ServiceValidationError(message) from exc
 
 
 async def _collect_data(edupage, student, student_name):
@@ -707,16 +724,16 @@ async def _setup_services(hass: HomeAssistant):
 
     async def async_choose_meal(call: ServiceCall):
         coordinator = _resolve_coordinator(hass, call)
-        meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
         number = call.data.get("number")
         operation_cancelled = asyncio.Event()
 
         async def choose_in_context():
             if operation_cancelled.is_set():
                 return
-            await _select_coordinator_context(hass, coordinator)
+            await _require_direct_student_for_write(hass, coordinator)
             if operation_cancelled.is_set():
                 return
+            meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
             await coordinator.edupage.choose_meal(meal, number)
 
         async with coordinator.fetch_lock:
@@ -729,15 +746,15 @@ async def _setup_services(hass: HomeAssistant):
 
     async def async_sign_off_meal(call: ServiceCall):
         coordinator = _resolve_coordinator(hass, call)
-        meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
         operation_cancelled = asyncio.Event()
 
         async def sign_off_in_context():
             if operation_cancelled.is_set():
                 return
-            await _select_coordinator_context(hass, coordinator)
+            await _require_direct_student_for_write(hass, coordinator)
             if operation_cancelled.is_set():
                 return
+            meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
             await coordinator.edupage.sign_off_meal(meal)
 
         async with coordinator.fetch_lock:
@@ -750,12 +767,6 @@ async def _setup_services(hass: HomeAssistant):
 
     async def async_rate_meal(call: ServiceCall):
         coordinator = _resolve_coordinator(hass, call)
-        meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
-        menu = _find_menu(meal, call.data.get("menu_number"))
-        if menu.rating is None:
-            raise vol.Invalid(
-                "This menu has no rating object; it may not be rateable yet"
-            )
         quantity = call.data.get("quantity")
         quality = call.data.get("quality")
         operation_cancelled = asyncio.Event()
@@ -763,9 +774,15 @@ async def _setup_services(hass: HomeAssistant):
         async def rate_in_context():
             if operation_cancelled.is_set():
                 return
-            await _select_coordinator_context(hass, coordinator)
+            await _require_direct_student_for_write(hass, coordinator)
             if operation_cancelled.is_set():
                 return
+            meal = _find_meal(coordinator, call.data.get("date"), call.data.get("meal_type"))
+            menu = _find_menu(meal, call.data.get("menu_number"))
+            if menu.rating is None:
+                raise vol.Invalid(
+                    "This menu has no rating object; it may not be rateable yet"
+                )
             await coordinator.edupage.rate_meal(menu.rating, quantity, quality)
 
         async with coordinator.fetch_lock:
@@ -789,7 +806,7 @@ async def _setup_services(hass: HomeAssistant):
         async def send_message_in_context():
             if operation_cancelled.is_set():
                 return
-            await _select_coordinator_context(hass, coordinator)
+            await _require_direct_student_for_write(hass, coordinator)
             if operation_cancelled.is_set():
                 return
             await coordinator.edupage.send_message(recipients_raw, body)

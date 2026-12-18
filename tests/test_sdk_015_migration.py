@@ -649,25 +649,29 @@ async def test_shared_session_refreshes_keep_each_child_response_isolated(hass):
     ]
 
 
-async def test_service_operations_reselect_the_configured_student(hass):
-    """A service operation restores its entry's identity before using the API."""
-    from custom_components.homeassistantedupage import _select_coordinator_context
+async def test_service_operations_verify_the_configured_direct_student(hass):
+    """A service operation rechecks the configured student and school."""
+    from custom_components.homeassistantedupage import _require_direct_student_for_write
 
     calls = []
     edupage = SimpleNamespace(
-        _select_student_context=lambda student_id, subdomain: calls.append(
-            (student_id, subdomain)
-        )
+        login=AsyncMock(),
+        _select_student_context=lambda student_id, subdomain, *, direct_student_only: calls.append(
+            (student_id, subdomain, direct_student_only)
+        ),
     )
     coordinator = SimpleNamespace(
         edupage=edupage,
         student_id=CHILD_ID,
         subdomain=SCHOOL,
+        username="synthetic-student",
+        config_entry=SimpleNamespace(data={CONF_PHPSESSID: "student-session"}),
     )
 
-    await _select_coordinator_context(hass, coordinator)
+    await _require_direct_student_for_write(hass, coordinator)
 
-    assert calls == [(CHILD_ID, SCHOOL)]
+    edupage.login.assert_awaited_once_with("synthetic-student", SCHOOL, "student-session")
+    assert calls == [(CHILD_ID, SCHOOL, True)]
 
 
 async def test_context_mismatch_prevents_initial_entry_data_publication(hass):
@@ -1135,7 +1139,11 @@ async def _service_coordinator(hass, *, context_error=None):
     write_calls = []
 
     class FakeEdupage:
-        def _select_student_context(self, student_id, subdomain):
+        async def login(self, username, subdomain, sessionid):
+            pass
+
+        def _select_student_context(self, student_id, subdomain, *, direct_student_only):
+            assert direct_student_only is True
             if context_error is not None:
                 raise context_error
             return SimpleNamespace(person_id=student_id, name="Child")
@@ -1167,6 +1175,8 @@ async def _service_coordinator(hass, *, context_error=None):
         student_id=CHILD_ID,
         subdomain=SCHOOL,
         async_request_refresh=AsyncMock(),
+        config_entry=SimpleNamespace(data={CONF_PHPSESSID: "student-session"}),
+        username="synthetic-student",
     )
     hass.data.setdefault(DOMAIN, {})["svc-entry"] = coordinator
     integration._services_ready = False
@@ -1452,7 +1462,8 @@ async def test_service_aborted_before_the_write_sends_nothing(hass, monkeypatch)
     release = threading.Event()
     loop = asyncio.get_running_loop()
 
-    def slow_select(self, student_id, subdomain):
+    def slow_select(self, student_id, subdomain, *, direct_student_only):
+        assert direct_student_only is True
         loop.call_soon_threadsafe(started.set)
         release.wait(timeout=5)
         return SimpleNamespace(person_id=student_id, name="Child")
@@ -2616,7 +2627,8 @@ async def test_service_uses_the_stored_session_before_the_next_refresh(
         async def login(self, username, subdomain, sessionid):
             logins.append(sessionid)
 
-        def _select_student_context(self, student_id, subdomain):
+        def _select_student_context(self, student_id, subdomain, *, direct_student_only):
+            assert direct_student_only is True
             return SimpleNamespace(person_id=student_id, name="Child")
 
         async def choose_meal(self, meal, number):
@@ -2642,7 +2654,7 @@ async def test_service_uses_the_stored_session_before_the_next_refresh(
         session_context_lock=asyncio.Lock(),
         student_id=CHILD_ID,
         subdomain=SCHOOL,
-        username="synthetic-parent",
+        username="synthetic-student",
         config_entry=entry,
         async_request_refresh=AsyncMock(),
     )

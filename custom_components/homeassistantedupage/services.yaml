@@ -1,5 +1,5 @@
 choose_meal:
-  description: Select (choose) a canteen meal for the given day and meal type.
+  description: Select (choose) a canteen meal for the given day and meal type. Requires a verified direct student account.
   fields:
     date:
       description: Date of the meal in YYYY-MM-DD format.
@@ -30,7 +30,7 @@ choose_meal:
       required: false
 
 sign_off_meal:
-  description: Sign off (cancel) the selected canteen meal for the given day and meal type.
+  description: Sign off (cancel) the selected canteen meal for the given day and meal type. Requires a verified direct student account.
   fields:
     date:
       description: Date of the meal in YYYY-MM-DD format.
@@ -52,7 +52,7 @@ sign_off_meal:
       required: false
 
 rate_meal:
-  description: Rate a canteen meal menu by quantity and quality.
+  description: Rate a canteen meal menu by quantity and quality. Requires a verified direct student account.
   fields:
     date:
       description: Date of the meal in YYYY-MM-DD format.
@@ -96,7 +96,7 @@ rate_meal:
       required: false
 
 send_message:
-  description: Send a message to EduPage recipients (students or teachers).
+  description: Send a message to EduPage recipients (students or teachers). Requires a verified direct student account.
   fields:
     recipients:
       description: One or more recipients, by numeric person ID or case-insensitive name.

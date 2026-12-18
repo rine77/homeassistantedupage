@@ -575,7 +575,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         hass.data[DOMAIN][entry.entry_id] = coordinator
-        await coordinator.async_config_entry_first_refresh()
+        edupage.setup_verification = True
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        finally:
+            edupage.setup_verification = False
         _LOGGER.debug("INIT Coordinator successfully initialized")
     except Exception as e:  # noqa: BLE001
         _LOGGER.error("INIT Error during async_setup_entry: %s", e)

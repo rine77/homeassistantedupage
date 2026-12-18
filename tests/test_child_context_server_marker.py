@@ -17,6 +17,7 @@ from edupage_api import Edupage as SdkEdupage
 from custom_components.homeassistantedupage.homeassistant_edupage import (
     Edupage as Wrapper,
     EdupageChildContextError,
+    EdupageSessionExpired,
 )
 
 SCHOOL = "school-a"
@@ -94,11 +95,13 @@ def _wrapper_with_api():
     wrapper.hass = _FakeHass()
     wrapper.api = api
     wrapper.sessionid = "synthetic-session"
+    wrapper.setup_verification = False
     return wrapper, api
 
 
 def _run_setup(first_response, second_response):
     wrapper, api = _wrapper_with_api()
+    wrapper.setup_verification = True
     with requests_mock.Mocker(session=api.session) as http:
         http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
         http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
@@ -185,3 +188,111 @@ def test_setup_accepts_legacy_userhome_marker_without_edubar():
     assert student.person_id == CHILD_ID
     assert student.name == "Legacy Child"
     assert api.data["loggedChild"] == CHILD_ID
+
+
+def test_runtime_selection_does_not_issue_an_extra_user_request():
+    """Regular refreshes and service calls keep the single SDK request."""
+    wrapper, api = _wrapper_with_api()
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+        http.get(
+            f"https://{SCHOOL}.edupage.org/user",
+            text=_user_page(edubar_child=CHILD_ID, userhome_child=CHILD_ID),
+        )
+
+        student = wrapper._select_student_context(CHILD_ID, SCHOOL)
+        user_requests = [
+            request
+            for request in http.request_history
+            if request.url.endswith("/user")
+        ]
+
+    assert student.person_id == CHILD_ID
+    assert len(user_requests) == 1
+
+
+def test_setup_raises_session_expired_when_new_user_fetch_is_login_page():
+    """A login page on the setup-only /user fetch is session expiry, not a marker error."""
+    wrapper, api = _wrapper_with_api()
+    wrapper.setup_verification = True
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+        http.get(
+            f"https://{SCHOOL}.edupage.org/user",
+            response_list=[
+                {"text": _user_page(edubar_child=CHILD_ID, userhome_child=CHILD_ID)},
+                {"text": "<html><body>EduPage login</body></html>"},
+            ],
+        )
+
+        with pytest.raises(EdupageSessionExpired):
+            wrapper._select_student_context(CHILD_ID, SCHOOL)
+
+
+async def test_setup_starts_reauth_when_new_user_fetch_returns_login_page(hass):
+    """Initial setup triggers HA reauthentication for expiry on the new fetch."""
+    from inspect import signature
+    from unittest.mock import Mock
+
+    from homeassistant import config_entries
+
+    from custom_components.homeassistantedupage import async_setup_entry
+    from custom_components.homeassistantedupage.const import (
+        CONF_PHPSESSID,
+        CONF_STUDENT_ID,
+        CONF_STUDENT_NAME,
+        CONF_SUBDOMAIN,
+        DOMAIN,
+    )
+
+    entry = config_entries.ConfigEntry(
+        version=1,
+        minor_version=1,
+        domain=DOMAIN,
+        title="Edupage (Synthetic Child)",
+        data={
+            "username": "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: "synthetic-session",
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Synthetic Child",
+        },
+        source="user",
+        entry_id="marker-reauth-entry",
+        unique_id="marker-reauth-unique",
+        discovery_keys=set(),
+        options={},
+        **(
+            {"subentries_data": {}}
+            if "subentries_data" in signature(config_entries.ConfigEntry).parameters
+            else {}
+        ),
+    )
+    entry._async_set_state(
+        hass,
+        config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
+        None,
+    )
+    reauth = Mock()
+    entry.async_start_reauth = reauth
+    valid_page = _user_page(edubar_child=CHILD_ID, userhome_child=CHILD_ID)
+
+    with requests_mock.Mocker() as http:
+        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+        http.get(
+            f"https://{SCHOOL}.edupage.org/user",
+            response_list=[
+                {"text": valid_page},
+                {"text": valid_page},
+                {"text": "<html><body>EduPage login</body></html>"},
+            ],
+        )
+
+        result = await async_setup_entry(hass, entry)
+
+    assert result is False
+    reauth.assert_called_once()
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})

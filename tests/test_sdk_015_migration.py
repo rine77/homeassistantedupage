@@ -139,7 +139,7 @@ def test_text_grades_parent_path_works_with_sdk_015():
         wrapper._select_student_context(CHILD_ID, SCHOOL)
         assert wrapper._get_text_grades(child) == []
 
-    assert http.call_count == 4
+    assert http.call_count == 5
 
 
 def test_timetable_fallback_parent_path_works_with_sdk_015():
@@ -171,10 +171,10 @@ def test_timetable_fallback_parent_path_works_with_sdk_015():
         try:
             timetable = wrapper._get_timetable(student, DAY)
         finally:
-            assert http.call_count == 5, [request.url for request in http.request_history]
+            assert http.call_count == 6, [request.url for request in http.request_history]
 
     assert list(timetable) == []
-    assert http.call_count == 5
+    assert http.call_count == 6
 
 
 def _account_page(*accounts, current=SCHOOL):
@@ -222,7 +222,7 @@ def test_parent_context_uses_configured_school_and_server_child():
     assert student.person_id == child_id
     assert api.subdomain == SCHOOL
     assert api.data["loggedChild"] == child_id
-    assert http.call_count == 6
+    assert http.call_count == 7
     assert all(SCHOOL in request.url for request in http.request_history[-3:])
 
 
@@ -247,7 +247,7 @@ def test_parent_context_rejects_server_reported_child_mismatch():
 
     assert api._selected_child_id == CHILD_ID
     assert api.data["loggedChild"] == CHILD_ID + 1
-    assert http.call_count == 3
+    assert http.call_count == 4
     assert not any("znamky" in request.url for request in http.request_history)
 
 
@@ -304,6 +304,7 @@ async def test_child_scoped_reads_use_the_verified_sdk_context():
         (f"synthetic-todo-{CHILD_ID}", True)
     ]
     assert [request.method for request in http.request_history] == [
+        "GET",
         "GET",
         "GET",
         "GET",

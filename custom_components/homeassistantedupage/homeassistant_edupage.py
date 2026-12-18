@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 import requests
 
@@ -232,6 +233,20 @@ class Edupage:
                 f"EDUPAGE error updating get_user_id() data from API: {e}"
             )
 
+    @staticmethod
+    def _server_child_ids_from_page(page: str):
+        """Return every child id the /user page names as the active child."""
+        child_ids = set()
+        for token in re.findall(r'"loggedChild"\s*:\s*([^,}\s]+)', page):
+            if token in ("true", "false", "null"):
+                raise ValueError("invalid server child identifier")
+            if token.startswith('"') and token.endswith('"'):
+                token = token[1:-1]
+            if not re.fullmatch(r"-?\d+", token):
+                raise ValueError("invalid server child identifier")
+            child_ids.add(int(token))
+        return child_ids
+
     def _select_student_context(self, student_id, subdomain):
         """Select and verify the configured student using SDK/server evidence."""
         try:
@@ -309,15 +324,22 @@ class Edupage:
             ) from exc
 
         try:
-            server_child_id = (self.api.data or {}).get("loggedChild")
-            if isinstance(server_child_id, bool) or not isinstance(
-                server_child_id, (int, str)
-            ):
-                raise ValueError("invalid server child identifier")
-            server_child_id = int(server_child_id)
+            user_response = self.api.session.get(
+                f"https://{self.api.subdomain}.edupage.org/user"
+            )
+            user_response.raise_for_status()
+            user_page = user_response.text
+            server_child_ids = self._server_child_ids_from_page(user_page)
+            if not server_child_ids:
+                raise ValueError("missing server child identifier")
+            if server_child_ids != {int(child.person_id)}:
+                raise ValueError("EduPage selected a different child context")
+
+            # Parse exactly the response whose marker was verified above, so
+            # the adopted dbi/dp data cannot come from an earlier swap answer.
+            LoginSession(self.api).parse_login_data(user_page)
             if (
-                server_child_id != child.person_id
-                or self.api._selected_child_id != child.person_id
+                self.api._selected_child_id != child.person_id
                 or str(self.api.subdomain).casefold() != str(subdomain).casefold()
             ):
                 raise ValueError("EduPage selected a different child context")

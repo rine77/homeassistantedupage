@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 import requests
 
@@ -46,6 +47,8 @@ class Edupage:
         self.hass = hass
         self.sessionid = sessionid
         self.api = APIEdupage()
+        self.verify_server_marker = False
+        self.grades_attributable = True
 
     @staticmethod
     def _sent_session_values(jar, url: str) -> list[str]:
@@ -232,8 +235,29 @@ class Edupage:
                 f"EDUPAGE error updating get_user_id() data from API: {e}"
             )
 
+    @staticmethod
+    def _server_child_ids_from_page(page: str):
+        """Return every child id the /user page names as the active child."""
+        child_ids = set()
+        for token in re.findall(r'"loggedChild"\s*:\s*([^,}\s]+)', page):
+            if token in ("true", "false", "null"):
+                raise ValueError("invalid server child identifier")
+            if token.startswith('"') and token.endswith('"'):
+                token = token[1:-1]
+            if not re.fullmatch(r"-?\d+", token):
+                raise ValueError("invalid server child identifier")
+            child_ids.add(int(token))
+        return child_ids
+
     def _select_student_context(self, student_id, subdomain):
-        """Select and verify the configured student using SDK/server evidence."""
+        """Select and verify the configured student using SDK/server evidence.
+
+        For setup and regular coordinator refreshes (``verify_server_marker``)
+        the wrapper additionally reads ``/user`` itself and verifies the
+        raw-page child marker from the same response whose data is adopted.
+        Writing service calls keep the previous single-request behaviour.
+        """
+        verify_server_marker = getattr(self, "verify_server_marker", False)
         try:
             children = self.api.get_children()
         except (BadCredentialsException, IndexError) as exc:
@@ -269,6 +293,7 @@ class Edupage:
                     raise EdupageChildContextError(
                         "Unable to establish the configured EduPage student context"
                     )
+                self.grades_attributable = True
                 return student
             except (BadCredentialsException, IndexError) as exc:
                 raise EdupageSessionExpired(
@@ -309,15 +334,39 @@ class Edupage:
             ) from exc
 
         try:
-            server_child_id = (self.api.data or {}).get("loggedChild")
-            if isinstance(server_child_id, bool) or not isinstance(
-                server_child_id, (int, str)
-            ):
-                raise ValueError("invalid server child identifier")
-            server_child_id = int(server_child_id)
+            if verify_server_marker:
+                user_response = self.api.session.get(
+                    f"https://{self.api.subdomain}.edupage.org/user"
+                )
+                user_response.raise_for_status()
+                user_page = user_response.text
+                try:
+                    # A login page (or any response without userhome data)
+                    # means the stored session expired at this exact request.
+                    LoginSession(self.api).parse_login_data(user_page)
+                except (BadCredentialsException, IndexError) as exc:
+                    raise EdupageSessionExpired(
+                        "EduPage session expired while verifying the child context"
+                    ) from exc
+
+                server_child_ids = self._server_child_ids_from_page(user_page)
+                if not server_child_ids:
+                    raise ValueError("missing server child identifier")
+                if server_child_ids != {int(child.person_id)}:
+                    raise ValueError("EduPage selected a different child context")
+
+            else:
+                server_child_id = (self.api.data or {}).get("loggedChild")
+                if isinstance(server_child_id, bool) or not isinstance(
+                    server_child_id, (int, str)
+                ):
+                    raise ValueError("invalid server child identifier")
+                server_child_id = int(server_child_id)
+                if server_child_id != child.person_id:
+                    raise ValueError("EduPage selected a different child context")
+
             if (
-                server_child_id != child.person_id
-                or self.api._selected_child_id != child.person_id
+                self.api._selected_child_id != child.person_id
                 or str(self.api.subdomain).casefold() != str(subdomain).casefold()
             ):
                 raise ValueError("EduPage selected a different child context")
@@ -330,7 +379,13 @@ class Edupage:
             ]
             if len(matching_students) != 1:
                 raise ValueError("selected child is absent from the school data")
+            # Grade responses carry no child identity. On parent accounts a
+            # verified /user selection cannot prove which child a later grade
+            # response belongs to, so grade-derived sections stay unavailable.
+            self.grades_attributable = False
             return matching_students[0]
+        except EdupageSessionExpired:
+            raise
         except EdupageChildContextError:
             raise
         except Exception as exc:  # noqa: BLE001

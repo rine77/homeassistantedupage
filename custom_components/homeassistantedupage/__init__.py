@@ -133,6 +133,7 @@ async def _collect_data(edupage, student, student_name):
     which stays ``True`` when only one section fails).
     """
     data_ok = {}
+    grades_attributable = bool(getattr(edupage, "grades_attributable", True))
     student_data = {"id": student.person_id, "name": student_name}
     if (class_id := getattr(student, "class_id", None)) is not None:
         student_data["class_id"] = class_id
@@ -162,20 +163,28 @@ async def _collect_data(edupage, student, student_name):
         except Exception as e:  # noqa: BLE001
             _LOGGER.warning("get_classes failed: %s", e)
 
-    try:
-        grades = await edupage.get_grades()
-        data_ok["grades"] = True
-    except Exception as e:  # noqa: BLE001
-        _LOGGER.warning("get_grades failed: %s", e)
+    if grades_attributable:
+        try:
+            grades = await edupage.get_grades()
+            data_ok["grades"] = True
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("get_grades failed: %s", e)
+            grades = []
+            data_ok["grades"] = False
+    else:
         grades = []
         data_ok["grades"] = False
 
-    try:
-        text_grades = await edupage.get_text_grades(student)
-        data_ok["text_grades"] = True
-    except Exception as e:  # noqa: BLE001
-        # This optional source must not prevent other data from refreshing.
-        _LOGGER.debug("get_text_grades failed (%s)", type(e).__name__)
+    if grades_attributable:
+        try:
+            text_grades = await edupage.get_text_grades(student)
+            data_ok["text_grades"] = True
+        except Exception as e:  # noqa: BLE001
+            # This optional source must not prevent other data from refreshing.
+            _LOGGER.debug("get_text_grades failed (%s)", type(e).__name__)
+            text_grades = []
+            data_ok["text_grades"] = False
+    else:
         text_grades = []
         data_ok["text_grades"] = False
 
@@ -286,33 +295,37 @@ async def _collect_data(edupage, student, student_name):
     school_year = None
     grades_per_term = {}
     data_ok["grades_per_term"] = False
-    try:
-        school_year = await edupage.get_school_year()
-        data_ok["school_year"] = school_year is not None
-        term_map = {"first": Term.FIRST, "second": Term.SECOND}
-        all_terms_ok = school_year is not None
-        for term_key, term_enum in term_map.items():
-            try:
-                grades_per_term[
-                    term_key
-                ] = await edupage.get_grades_for_term(
-                    school_year, term_enum
-                )
-            except Exception as e:  # noqa: BLE001
-                _LOGGER.warning(
-                    "get_grades_for_term(%s) failed: %s", term_key, e
-                )
-                grades_per_term[term_key] = []
-                all_terms_ok = False
-        data_ok["grades_per_term"] = all_terms_ok
-    except Exception as e:  # noqa: BLE001
-        _LOGGER.warning("get_school_year failed: %s", e)
-        school_year = None
+    if grades_attributable:
+        try:
+            school_year = await edupage.get_school_year()
+            data_ok["school_year"] = school_year is not None
+            term_map = {"first": Term.FIRST, "second": Term.SECOND}
+            all_terms_ok = school_year is not None
+            for term_key, term_enum in term_map.items():
+                try:
+                    grades_per_term[
+                        term_key
+                    ] = await edupage.get_grades_for_term(
+                        school_year, term_enum
+                    )
+                except Exception as e:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "get_grades_for_term(%s) failed: %s", term_key, e
+                    )
+                    grades_per_term[term_key] = []
+                    all_terms_ok = False
+            data_ok["grades_per_term"] = all_terms_ok
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("get_school_year failed: %s", e)
+            school_year = None
+            data_ok["school_year"] = False
+    else:
         data_ok["school_year"] = False
 
     return {
         "student": student_data,
         "grades": grades,
+        "grades_attributable": grades_attributable,
         "text_grades": text_grades,
         "subjects": subjects,
         "timetable": timetable_data,
@@ -509,9 +522,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await persist_rotated_session()
             if cancelled.is_set():
                 return None
-            student = await hass.async_add_executor_job(
-                edupage._select_student_context, student_id, subdomain
+            previous_verification = getattr(
+                edupage, "verify_server_marker", False
             )
+            edupage.verify_server_marker = True
+            try:
+                student = await hass.async_add_executor_job(
+                    edupage._select_student_context, student_id, subdomain
+                )
+            finally:
+                edupage.verify_server_marker = previous_verification
             # A rotation confirmed by the context call is stored even if the
             # caller was cancelled meanwhile - nothing is published either way.
             await persist_rotated_session()

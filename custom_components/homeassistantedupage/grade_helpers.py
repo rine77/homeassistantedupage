@@ -4,6 +4,23 @@ from __future__ import annotations
 
 from typing import Any
 
+GRADE_EVENT_TYPE = "znamka"
+
+
+def grade_event_details_withheld(
+    event_type: Any, coordinator_data: dict[str, Any] | None
+) -> bool:
+    """True when a grade notification must keep only safe metadata.
+
+    Grade notification text and ``additional_data`` can carry grade values for
+    a child that cannot be attributed on parent accounts. Other notification
+    types and student accounts are unaffected.
+    """
+    value = getattr(event_type, "value", None) or str(event_type or "")
+    if value != GRADE_EVENT_TYPE:
+        return False
+    return not (coordinator_data or {}).get("grades_attributable", True)
+
 
 def _reference(value: Any) -> str | None:
     """Return a comparable scalar reference."""

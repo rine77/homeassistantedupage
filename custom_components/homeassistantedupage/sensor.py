@@ -22,6 +22,7 @@ from .const import (
 from .calendar import _EXAM_TYPES, _parse_notification_date
 from .event import _event_type_value
 from .entity_helpers import compact_entity_name, student_device_info
+from .grade_helpers import grade_event_details_withheld
 
 _LOGGER = logging.getLogger("custom_components.homeassistant_edupage")
 
@@ -29,6 +30,9 @@ _LOGGER = logging.getLogger("custom_components.homeassistant_edupage")
 # keep stored state attributes from growing without limit over time.
 _MAX_EVENTS = 50
 _MAX_STATE_ATTRIBUTES_BYTES = 14 * 1024
+
+_WITHHELD_GRADE_SECTIONS = frozenset({"grades", "grades_per_term", "text_grades"})
+
 
 def _section_fresh(coordinator, key):
     """True when a specific data section was successfully refreshed.
@@ -44,6 +48,13 @@ def _section_fresh(coordinator, key):
     return bool(
         coordinator.data.get("data_ok", {}).get(key, True),
     )
+
+
+def _section_attributable(coordinator, key):
+    """False when a grade section cannot be tied to the configured child."""
+    if key not in _WITHHELD_GRADE_SECTIONS:
+        return True
+    return bool((coordinator.data or {}).get("grades_attributable", True))
 
 
 class StateRestoringSensor(CoordinatorEntity, SensorEntity, RestoreEntity):
@@ -72,6 +83,10 @@ class StateRestoringSensor(CoordinatorEntity, SensorEntity, RestoreEntity):
         await super().async_added_to_hass()
         self._apply_restored(await self.async_get_last_state())
 
+    def _section_withheld(self):
+        """True when this sensor's section must stay unavailable."""
+        return not _section_attributable(self.coordinator, self._data_key)
+
     def _apply_restored(self, last_state):
         """Apply a recorder-restored state as the initial last-known value.
 
@@ -79,6 +94,9 @@ class StateRestoringSensor(CoordinatorEntity, SensorEntity, RestoreEntity):
         are ignored, leaving ``_last_value`` as ``None`` so the sensor stays
         unavailable rather than showing an unbacked value.
         """
+        if self._section_withheld():
+            self._last_value = None
+            return
         if last_state is not None:
             self._last_value = self._coerce_restored(last_state.state)
 
@@ -105,7 +123,7 @@ class StateRestoringSensor(CoordinatorEntity, SensorEntity, RestoreEntity):
 
     def _data_is_fresh(self):
         """True when this sensor's own data section was refreshed."""
-        return _section_fresh(self.coordinator, self._data_key)
+        return _section_fresh(self.coordinator, self._data_key) and not self._section_withheld()
 
     @property
     def available(self):
@@ -116,6 +134,8 @@ class StateRestoringSensor(CoordinatorEntity, SensorEntity, RestoreEntity):
         is no restored/last-known value to fall back on, it must be unavailable
         even if the overall coordinator update succeeded.
         """
+        if self._section_withheld():
+            return False
         return self._data_is_fresh() or self._last_value is not None
 
     @property
@@ -492,7 +512,7 @@ class EduPageSubjectSensor(StateRestoringSensor):
 
     def _apply_restored(self, last_state):
         super()._apply_restored(last_state)
-        if last_state is not None:
+        if last_state is not None and not self._section_withheld():
             self._last_text_attributes = {
                 key: value for key, value in (getattr(last_state, "attributes", {}) or {}).items()
                 if key.startswith("text_assessments_")
@@ -543,6 +563,10 @@ class EduPageSubjectSensor(StateRestoringSensor):
     @property
     def state(self):
         """Return the grade count, falling back to the last-known value."""
+        if self._section_withheld():
+            self._last_value = None
+            self._last_text_attributes = {}
+            return None
         if self._data_is_fresh():
             return self._set_value(len(self._current_grades))
         if self._last_value is not None:
@@ -552,6 +576,9 @@ class EduPageSubjectSensor(StateRestoringSensor):
     @property
     def extra_state_attributes(self):
         """Return additional attributes."""
+        if self._section_withheld():
+            self._last_text_attributes = {}
+            return {"data_stale": True}
         current_grades = self._current_grades
         if not current_grades:
             attributes = {"info": "no grades yet"}
@@ -687,50 +714,55 @@ class EduPageNotificationSensor(StateRestoringSensor):
         events = []
 
         for event in notifications[:_MAX_EVENTS]:
+            raw_type = (
+                getattr(event.event_type, "value", None)
+                or str(event.event_type)
+            )
+            withheld_grade = grade_event_details_withheld(
+                raw_type, self.coordinator.data
+            )
             item = {
                 "id": event.event_id,
-                "type": (
-                        getattr(event.event_type, "value", None)
-                        or str(event.event_type)
-                ),
-                "text": event.text,
+                "type": raw_type,
                 "timestamp": event.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
             }
-
-            if item["type"] in NOTE_TYPES:
-                item.update(
-                    {
-                        key: value
-                        for key, value in note_attributes(event).items()
-                        if value is not None
-                    }
-                )
-
-            if event.additional_data:
-                if "date" in event.additional_data:
-                    item["deadline"] = event.additional_data["date"]
-                if "predmetid" in event.additional_data:
-                    item["subject"] = self._subject_name_by_id(
-                        event.additional_data["predmetid"]
+            if not withheld_grade:
+                item["text"] = event.text
+                if item["type"] in NOTE_TYPES:
+                    item.update(
+                        {
+                            key: value
+                            for key, value in note_attributes(event).items()
+                            if value is not None
+                        }
                     )
 
-            if event.author:
-                item["author"] = (
-                    event.author.name
-                    if hasattr(event.author, "name")
-                    else event.author
-                )
+                if event.additional_data:
+                    if "date" in event.additional_data:
+                        item["deadline"] = event.additional_data["date"]
+                    if "predmetid" in event.additional_data:
+                        item["subject"] = self._subject_name_by_id(
+                            event.additional_data["predmetid"]
+                        )
 
-            if (recipient := event_recipient(event)) is not None:
-                item["recipient"] = recipient
+                if event.author:
+                    item["author"] = (
+                        event.author.name
+                        if hasattr(event.author, "name")
+                        else event.author
+                    )
+
+                if (recipient := event_recipient(event)) is not None:
+                    item["recipient"] = recipient
 
             event_number = len(events) + 1
             flat_attributes = {
                 f"event_{event_number}_id": item["id"],
                 f"event_{event_number}_type": item["type"],
-                f"event_{event_number}_text": item["text"],
                 f"event_{event_number}_timestamp": item["timestamp"],
             }
+            if "text" in item:
+                flat_attributes[f"event_{event_number}_text"] = item["text"]
 
             for optional_key in (
                 "deadline",
@@ -966,6 +998,9 @@ class EduPageTermAverageSensor(StateRestoringSensor):
 
     @property
     def state(self):
+        if self._section_withheld():
+            self._last_value = None
+            return None
         if self._data_is_fresh():
             avg = _average(self._current_grades)
             return self._set_value(avg if avg is not None else "unknown")
@@ -975,6 +1010,8 @@ class EduPageTermAverageSensor(StateRestoringSensor):
 
     @property
     def extra_state_attributes(self):
+        if self._section_withheld():
+            return {"data_stale": True}
         grades = self._current_grades
         by_subject = defaultdict(list)
         for grade in grades:
@@ -1033,6 +1070,10 @@ class EduPageTextAssessmentSensor(StateRestoringSensor):
             }
 
     def _snapshot(self):
+        if self._section_withheld():
+            self._last_value = None
+            self._last_attributes = {}
+            return
         if not self._data_is_fresh():
             return
         grades = self.coordinator.data.get("text_grades") or []

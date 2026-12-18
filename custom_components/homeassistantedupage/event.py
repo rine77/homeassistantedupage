@@ -19,7 +19,7 @@ from .assignment_helpers import (
 )
 from .const import CONF_STUDENT_ID, CONF_STUDENT_NAME, DOMAIN
 from .entity_helpers import compact_entity_name, student_device_info
-from .grade_helpers import matching_grade
+from .grade_helpers import grade_event_details_withheld, matching_grade
 from .note_helpers import NOTE_TYPES, note_attributes, note_matches_student
 
 EVENT_NEW_GRADE = "new_grade"
@@ -168,6 +168,8 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         """Return the grade referenced by an EduPage timeline event."""
         if event is None or not self.coordinator.data:
             return None
+        if not self.coordinator.data.get("grades_attributable", True):
+            return None
         return matching_grade(
             event,
             self.coordinator.data.get("grades", []) or [],
@@ -201,6 +203,16 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         subject_id = additional_data.get("predmetid")
 
         event_id = getattr(event, "event_id", None)
+        if grade_event_details_withheld(raw_type, self.coordinator.data):
+            # Keep the grade notification as a hint, but do not pass its text
+            # or additional_data: both can contain values for another child.
+            return {
+                "event_id": event_id,
+                "edupage_event_type": raw_type,
+                "student_id": self._student_id,
+                "student_name": self._student_name,
+                "timestamp": _serialize_value(getattr(event, "timestamp", None)),
+            }
         attributes = {
             "event_id": event_id,
             "edupage_event_type": raw_type,

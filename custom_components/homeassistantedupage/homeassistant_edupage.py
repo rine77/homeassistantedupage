@@ -47,7 +47,7 @@ class Edupage:
         self.hass = hass
         self.sessionid = sessionid
         self.api = APIEdupage()
-        self.setup_verification = False
+        self.verify_server_marker = False
 
     @staticmethod
     def _sent_session_values(jar, url: str) -> list[str]:
@@ -251,12 +251,12 @@ class Edupage:
     def _select_student_context(self, student_id, subdomain):
         """Select and verify the configured student using SDK/server evidence.
 
-        During the initial config-entry setup (``setup_verification``) the
-        wrapper additionally reads ``/user`` itself and verifies the raw-page
-        child marker from the same response whose data is adopted. Regular
-        refreshes and service calls keep the previous single-request behaviour.
+        For setup and regular coordinator refreshes (``verify_server_marker``)
+        the wrapper additionally reads ``/user`` itself and verifies the
+        raw-page child marker from the same response whose data is adopted.
+        Writing service calls keep the previous single-request behaviour.
         """
-        setup_verification = getattr(self, "setup_verification", False)
+        verify_server_marker = getattr(self, "verify_server_marker", False)
         try:
             children = self.api.get_children()
         except (BadCredentialsException, IndexError) as exc:
@@ -332,7 +332,7 @@ class Edupage:
             ) from exc
 
         try:
-            if setup_verification:
+            if verify_server_marker:
                 user_response = self.api.session.get(
                     f"https://{self.api.subdomain}.edupage.org/user"
                 )

@@ -9,6 +9,7 @@ into ``api.data`` before any child-scoped data is read.
 """
 
 import json
+from inspect import signature
 
 import pytest
 import requests_mock
@@ -95,13 +96,13 @@ def _wrapper_with_api():
     wrapper.hass = _FakeHass()
     wrapper.api = api
     wrapper.sessionid = "synthetic-session"
-    wrapper.setup_verification = False
+    wrapper.verify_server_marker = False
     return wrapper, api
 
 
 def _run_setup(first_response, second_response):
     wrapper, api = _wrapper_with_api()
-    wrapper.setup_verification = True
+    wrapper.verify_server_marker = True
     with requests_mock.Mocker(session=api.session) as http:
         http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
         http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
@@ -190,8 +191,8 @@ def test_setup_accepts_legacy_userhome_marker_without_edubar():
     assert api.data["loggedChild"] == CHILD_ID
 
 
-def test_runtime_selection_does_not_issue_an_extra_user_request():
-    """Regular refreshes and service calls keep the single SDK request."""
+def test_writing_service_selection_does_not_issue_an_extra_user_request():
+    """Writing service calls keep the previous single SDK request."""
     wrapper, api = _wrapper_with_api()
     with requests_mock.Mocker(session=api.session) as http:
         http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
@@ -215,7 +216,7 @@ def test_runtime_selection_does_not_issue_an_extra_user_request():
 def test_setup_raises_session_expired_when_new_user_fetch_is_login_page():
     """A login page on the setup-only /user fetch is session expiry, not a marker error."""
     wrapper, api = _wrapper_with_api()
-    wrapper.setup_verification = True
+    wrapper.verify_server_marker = True
     with requests_mock.Mocker(session=api.session) as http:
         http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
         http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
@@ -296,3 +297,117 @@ async def test_setup_starts_reauth_when_new_user_fetch_returns_login_page(hass):
     assert result is False
     reauth.assert_called_once()
     assert entry.entry_id not in hass.data.get(DOMAIN, {})
+
+
+async def test_ha_entry_load_and_refresh_publish_only_confirmed_data(hass, monkeypatch):
+    """Same HA entry: load and later regular refresh adopt only confirmed data."""
+    from unittest.mock import AsyncMock
+
+    from homeassistant import config_entries
+
+    from custom_components import homeassistantedupage as integration
+    from custom_components.homeassistantedupage.const import (
+        CONF_PHPSESSID,
+        CONF_STUDENT_ID,
+        CONF_STUDENT_NAME,
+        CONF_SUBDOMAIN,
+        DOMAIN,
+    )
+
+    entry = config_entries.ConfigEntry(
+        version=1,
+        minor_version=1,
+        domain=DOMAIN,
+        title="Edupage (Synthetic Child)",
+        data={
+            "username": "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: "synthetic-session",
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Stored Name",
+        },
+        source="user",
+        entry_id="marker-refresh-entry",
+        unique_id="marker-refresh-unique",
+        discovery_keys=set(),
+        options={},
+        **(
+            {"subentries_data": {}}
+            if "subentries_data" in signature(config_entries.ConfigEntry).parameters
+            else {}
+        ),
+    )
+    entry._async_set_state(
+        hass,
+        config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
+        None,
+    )
+
+    async def fake_collect(edupage, student, student_name):
+        return {"student": {"id": student.person_id, "name": student_name}}
+
+    monkeypatch.setattr(integration, "_collect_data", fake_collect)
+    monkeypatch.setattr(integration, "_setup_services", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        AsyncMock(return_value=None),
+    )
+
+    login_page = _user_page(
+        edubar_child=CHILD_ID, userhome_child=CHILD_ID, student_firstname="Login"
+    )
+    sdk_page = _user_page(
+        edubar_child=CHILD_ID, student_firstname="Sdk Stale"
+    )
+    user_responses = [
+        # initial setup: pre-login, fetch-login, SDK switch, wrapper confirm
+        login_page,
+        login_page,
+        sdk_page,
+        _user_page(edubar_child=CHILD_ID, student_firstname="Setup Confirmed"),
+        # first regular refresh: login at fetch start, SDK switch, confirm
+        login_page,
+        sdk_page,
+        _user_page(edubar_child=CHILD_ID, student_firstname="Refresh Confirmed"),
+        # second regular refresh: valid page, but no child marker
+        login_page,
+        sdk_page,
+        _user_page(student_firstname="Should Not Publish"),
+        # third regular refresh: marker contradicts the configured child
+        login_page,
+        sdk_page,
+        _user_page(
+            edubar_child=OTHER_CHILD_ID,
+            student_firstname="Should Not Publish Either",
+        ),
+    ]
+
+    coordinator = None
+    try:
+        with requests_mock.Mocker() as http:
+            http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
+            http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+            http.get(
+                f"https://{SCHOOL}.edupage.org/user",
+                response_list=[{"text": page} for page in user_responses],
+            )
+
+            assert await integration.async_setup_entry(hass, entry) is True
+            coordinator = hass.data[DOMAIN][entry.entry_id]
+            assert coordinator.data["student"]["name"] == "Setup Confirmed Child"
+
+            await coordinator.async_refresh()
+            assert coordinator.last_update_success is True
+            assert coordinator.data["student"]["name"] == "Refresh Confirmed Child"
+
+            await coordinator.async_refresh()
+            assert coordinator.last_update_success is False
+            assert coordinator.data["student"]["name"] == "Refresh Confirmed Child"
+
+            await coordinator.async_refresh()
+            assert coordinator.last_update_success is False
+            assert coordinator.data["student"]["name"] == "Refresh Confirmed Child"
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()

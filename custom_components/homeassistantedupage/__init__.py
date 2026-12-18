@@ -509,9 +509,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await persist_rotated_session()
             if cancelled.is_set():
                 return None
-            student = await hass.async_add_executor_job(
-                edupage._select_student_context, student_id, subdomain
+            previous_verification = getattr(
+                edupage, "verify_server_marker", False
             )
+            edupage.verify_server_marker = True
+            try:
+                student = await hass.async_add_executor_job(
+                    edupage._select_student_context, student_id, subdomain
+                )
+            finally:
+                edupage.verify_server_marker = previous_verification
             # A rotation confirmed by the context call is stored even if the
             # caller was cancelled meanwhile - nothing is published either way.
             await persist_rotated_session()
@@ -575,11 +582,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         hass.data[DOMAIN][entry.entry_id] = coordinator
-        edupage.setup_verification = True
-        try:
-            await coordinator.async_config_entry_first_refresh()
-        finally:
-            edupage.setup_verification = False
+        await coordinator.async_config_entry_first_refresh()
         _LOGGER.debug("INIT Coordinator successfully initialized")
     except Exception as e:  # noqa: BLE001
         _LOGGER.error("INIT Error during async_setup_entry: %s", e)

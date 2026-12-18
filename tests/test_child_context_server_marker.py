@@ -191,26 +191,80 @@ def test_setup_accepts_legacy_userhome_marker_without_edubar():
     assert api.data["loggedChild"] == CHILD_ID
 
 
-def test_writing_service_selection_does_not_issue_an_extra_user_request():
-    """Writing service calls keep the previous single SDK request."""
-    wrapper, api = _wrapper_with_api()
-    with requests_mock.Mocker(session=api.session) as http:
-        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
-        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
-        http.get(
-            f"https://{SCHOOL}.edupage.org/user",
-            text=_user_page(edubar_child=CHILD_ID, userhome_child=CHILD_ID),
-        )
+@pytest.mark.parametrize(
+    "marker", ["edubar-only", "missing", "conflicting", "mismatched"]
+)
+@pytest.mark.parametrize(
+    "service", ["choose_meal", "sign_off_meal", "rate_meal", "send_message"]
+)
+async def test_registered_writers_reject_parents_regardless_of_child_marker(
+    hass, monkeypatch, service, marker
+):
+    """Even a confirmable parent context must not reach the switch or write."""
+    import asyncio
+    from datetime import date
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-        student = wrapper._select_student_context(CHILD_ID, SCHOOL)
-        user_requests = [
-            request
-            for request in http.request_history
-            if request.url.endswith("/user")
-        ]
+    from edupage_api.lunches import Meal, MealType, Menu, Rating
+    from ha_test_helpers import MockConfigEntry
+    from homeassistant.exceptions import ServiceValidationError
 
-    assert student.person_id == CHILD_ID
-    assert len(user_requests) == 1
+    from custom_components import homeassistantedupage as integration
+    from custom_components.homeassistantedupage.const import CONF_PHPSESSID, DOMAIN
+
+    day = date(2026, 12, 14)
+    boarder = "synthetic-boarder-for-child-42"
+    rating = Rating(day.isoformat(), boarder, 0, 0, 0, 0)
+    menu = Menu("Synthetic menu", "", "", "B", rating)
+    meal = Meal(
+        None, None, 2, ["A", "B"], None, "Lunch", [menu], day,
+        "A", MealType.LUNCH, boarder, "2",
+    )
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_PHPSESSID: "current-session"})
+    entry.add_to_hass(hass)
+    wrapper = Wrapper(hass, "previous-session")
+    coordinator = SimpleNamespace(
+        config_entry=entry, edupage=wrapper, username="synthetic-parent",
+        student_id=CHILD_ID, subdomain=SCHOOL, fetch_lock=asyncio.Lock(),
+        session_context_lock=asyncio.Lock(), async_request_refresh=AsyncMock(),
+        data={"canteen_menu": {day: [meal]}},
+    )
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    monkeypatch.setattr(integration, "_services_ready", False)
+    await integration._setup_services(hass)
+
+    meal_fields = {"date": day.isoformat(), "meal_type": "lunch"}
+    service_data = {
+        "choose_meal": {**meal_fields, "number": 2},
+        "sign_off_meal": meal_fields,
+        "rate_meal": {**meal_fields, "menu_number": "B", "quantity": 3, "quality": 7},
+        "send_message": {
+            "recipients": [str(CHILD_ID)],
+            "body": "Synthetic message",
+        },
+    }[service]
+    child_markers = {
+        "edubar-only": {"edubar_child": CHILD_ID},
+        "missing": {},
+        "conflicting": {"edubar_child": OTHER_CHILD_ID, "userhome_child": CHILD_ID},
+        "mismatched": {"edubar_child": OTHER_CHILD_ID},
+    }[marker]
+    origin = f"https://{SCHOOL}.edupage.org"
+    with requests_mock.Mocker(session=wrapper.api.session) as http:
+        http.get(f"{origin}/portal/", text=_account_page())
+        http.get(f"{origin}/user", text=_user_page(**child_markers))
+        http.post(f"{origin}/menu/", json={"error": ""})
+        http.post(f"{origin}/timeline/", json={"changes": [{"timelineid": 123}]})
+
+        with pytest.raises(ServiceValidationError, match="verified direct student account"):
+            await hass.services.async_call(
+                DOMAIN, service, {"entry_id": entry.entry_id, **service_data}, blocking=True
+            )
+    coordinator.async_request_refresh.assert_not_awaited()
+    assert [(request.method, request.path) for request in http.request_history] == [
+        ("GET", "/user"), ("GET", "/portal/"),
+    ]
 
 
 def test_setup_raises_session_expired_when_new_user_fetch_is_login_page():

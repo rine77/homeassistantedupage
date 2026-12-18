@@ -310,29 +310,32 @@ def test_parent_grade_event_enrichment_is_withheld(hass):
     assert entity._grade_for_event(event) is None
 
 
-async def test_parent_grade_notification_is_redacted_in_sensor_and_event_bus(hass):
-    """Grade notification text and additional_data never reach sensor or bus."""
-    from enum import Enum
+@pytest.mark.parametrize("raw_type", ["znamka", "znamkydoc"])
+async def test_parent_grade_notification_is_sensor_hint_only(hass, raw_type):
+    """Keep metadata in both sensor formats but never publish a child event."""
+    from edupage_api.timeline import EventType
+    from ha_test_helpers import MockConfigEntry, async_capture_events
+    from homeassistant.components.event import DATA_COMPONENT
+    from homeassistant.components.homeassistant.triggers import state as state_trigger
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.setup import async_setup_component
 
-    from ha_test_helpers import async_capture_events
-
+    from custom_components.homeassistantedupage.const import DOMAIN
+    from custom_components.homeassistantedupage.device_trigger import (
+        async_attach_trigger,
+    )
     from custom_components.homeassistantedupage.event import (
         EVENT_EDUPAGE,
         EVENT_NEW_GRADE,
-        EduPageEventEntity,
     )
     from custom_components.homeassistantedupage.sensor import (
         EduPageNotificationSensor,
     )
 
-    class _EventType(str, Enum):
-        GRADE = "znamka"
-        HOMEWORK = "homework"
-
     secret = "SYNTHETIC-GRADE-5-4711"
     grade_event = SimpleNamespace(
         event_id=901,
-        event_type=_EventType.GRADE,
+        event_type=EventType(raw_type),
         text=f"Známka - Maths: {secret}",
         timestamp=datetime(2026, 12, 14, 8, 0),
         author=SimpleNamespace(name="Teacher"),
@@ -340,6 +343,7 @@ async def test_parent_grade_notification_is_redacted_in_sensor_and_event_bus(has
         additional_data={
             "predmetid": 1,
             "grade": secret,
+            "date": "SYNTHETIC-SIBLING-DEADLINE-5812",
             "-19": [{"udalostid": "43"}],
         },
         is_done=False,
@@ -347,7 +351,7 @@ async def test_parent_grade_notification_is_redacted_in_sensor_and_event_bus(has
     )
     homework_event = SimpleNamespace(
         event_id=902,
-        event_type=_EventType.HOMEWORK,
+        event_type=EventType.HOMEWORK,
         text="Synthetic homework text",
         timestamp=datetime(2026, 12, 14, 9, 0),
         author=SimpleNamespace(name="Teacher"),
@@ -359,12 +363,49 @@ async def test_parent_grade_notification_is_redacted_in_sensor_and_event_bus(has
     coordinator = _coordinator(hass, _withheld_data([], []))
     coordinator.data["notifications"] = []
 
-    entity = EduPageEventEntity(coordinator, CHILD_ID, "Synthetic Child")
-    entity.async_write_ha_state = lambda: None
-    entity._trigger_event = lambda *args: None
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert await async_setup_component(hass, "event", {})
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     events = async_capture_events(hass, EVENT_EDUPAGE)
-    coordinator.data["notifications"] = [grade_event, homework_event]
-    entity._handle_coordinator_update()
+    assert await hass.data[DATA_COMPONENT].async_setup_entry(entry)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "event", DOMAIN, f"edupage_events_{CHILD_ID}"
+    )
+    device_id = registry.async_get(entity_id).device_id
+    initial_state = hass.states.get(entity_id)
+    device_action, state_action = AsyncMock(), AsyncMock()
+    info = {"name": "test", "trigger_data": {}, "variables": {}}
+    entry.async_on_unload(
+        await async_attach_trigger(
+            hass,
+            {"platform": "device", "domain": DOMAIN, "device_id": device_id,
+             "type": EVENT_NEW_GRADE},
+            device_action,
+            info,
+        )
+    )
+    state_schema = getattr(state_trigger, "TRIGGER_STATE_SCHEMA", None)
+    if state_schema is None:  # Older Home Assistant versions
+        state_schema = state_trigger.TRIGGER_SCHEMA
+    state_config = state_schema({"platform": "state", "entity_id": entity_id})
+    entry.async_on_unload(
+        await state_trigger.async_attach_trigger(hass, state_config, state_action, info)
+    )
+    coordinator.async_set_updated_data(
+        {**coordinator.data, "notifications": [grade_event]}
+    )
+    await hass.async_block_till_done()
+
+    assert (events, device_action.await_count, state_action.await_count) == ([], 0, 0)
+    assert hass.states.get(entity_id) == initial_state
+
+    coordinator.async_set_updated_data(
+        {**coordinator.data, "notifications": [grade_event, homework_event]}
+    )
     await hass.async_block_till_done()
 
     sensor = EduPageNotificationSensor(
@@ -378,9 +419,12 @@ async def test_parent_grade_notification_is_redacted_in_sensor_and_event_bus(has
     ]
     assert len(grade_items) == 1
     assert set(grade_items[0]) == {"id", "type", "timestamp"}
-    assert grade_items[0]["type"] == "znamka"
-    assert "event_1_text" not in attrs
-    assert "event_1_recipient" not in attrs
+    assert grade_items[0]["type"] == raw_type
+    assert {key for key in attrs if key.startswith("event_1_")} == {
+        "event_1_id", "event_1_type", "event_1_timestamp"
+    }
+    assert attrs["type_counts"] == {raw_type: 1, "homework": 1}
+    assert sensor.state == 2
     # Other notification types keep their existing content.
     homework_items = [
         item for item in attrs["events"] if item["id"] == homework_event.event_id
@@ -388,25 +432,30 @@ async def test_parent_grade_notification_is_redacted_in_sensor_and_event_bus(has
     assert homework_items[0]["text"] == "Synthetic homework text"
     assert homework_items[0]["deadline"] == "2026-12-15"
 
-    grade_bus = [item.data for item in events if item.data["type"] == EVENT_NEW_GRADE]
-    assert len(grade_bus) == 1
-    payload = grade_bus[0]
-    assert json.dumps(payload, default=str).find(secret) == -1
-    assert payload["event_id"] == grade_event.event_id
-    assert payload["student_id"] == CHILD_ID
-    assert "text" not in payload
-    assert "additional_data" not in payload
-    assert "grade" not in payload
-    assert "subject" not in payload
+    assert len(events) == 1
+    assert events[0].data["device_id"] == device_id
+    assert events[0].data["edupage_event_type"] == "homework"
+    assert events[0].data["text"] == "Synthetic homework text"
+    assert events[0].data["additional_data"] == {"date": "2026-12-15"}
+    state_action.assert_awaited_once()
+    assert hass.states.get(entity_id).attributes["text"] == homework_event.text
 
-    homework_bus = [
-        item.data
-        for item in events
-        if item.data["edupage_event_type"] == "homework"
-    ]
-    assert len(homework_bus) == 1
-    assert homework_bus[0]["text"] == "Synthetic homework text"
-    assert homework_bus[0]["additional_data"] == {"date": "2026-12-15"}
+    # Attributable direct-student grade rows still reach both trigger paths.
+    own_grade = SimpleNamespace(**{
+        **vars(grade_event), "event_id": 903, "event_type": EventType.GRADE,
+        "text": "Own grade text", "recipient": "Synthetic Child", "additional_data": {},
+    })
+    coordinator.async_set_updated_data({
+        **coordinator.data, "grades_attributable": True, "notifications": [own_grade],
+    })
+    await hass.async_block_till_done()
+    assert len(events) == 2
+    assert events[1].data["type"] == EVENT_NEW_GRADE
+    assert events[1].data["device_id"] == device_id
+    assert events[1].data["text"] == own_grade.text
+    device_action.assert_awaited_once()
+    assert state_action.await_count == 2
+    assert hass.states.get(entity_id).attributes["text"] == own_grade.text
 
 
 async def test_student_account_keeps_grade_sections():

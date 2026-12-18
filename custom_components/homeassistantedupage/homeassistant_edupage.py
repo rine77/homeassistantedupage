@@ -249,13 +249,14 @@ class Edupage:
             child_ids.add(int(token))
         return child_ids
 
-    def _select_student_context(self, student_id, subdomain):
+    def _select_student_context(self, student_id, subdomain, *, direct_student_only=False):
         """Select and verify the configured student using SDK/server evidence.
 
-        For setup and regular coordinator refreshes (``verify_server_marker``)
-        the wrapper additionally reads ``/user`` itself and verifies the
-        raw-page child marker from the same response whose data is adopted.
-        Writing service calls keep the previous single-request behaviour.
+        Setup and refresh enable ``verify_server_marker``.
+        The wrapper then reads ``/user`` itself and verifies the raw-page child
+        marker from the same response whose data is adopted. This verifies
+        selection at readback, not subsequent requests made in that context.
+        Writes require the verified direct-student path instead.
         """
         verify_server_marker = getattr(self, "verify_server_marker", False)
         try:
@@ -309,6 +310,11 @@ class Edupage:
             raise EdupageChildContextError(
                 "Unable to establish the configured EduPage child context"
             ) from exc
+
+        if direct_student_only:
+            # Even verified parent selection cannot bind cached meals or the
+            # message author to that child. Do not switch or dispatch a write.
+            raise EdupageChildContextError("EduPage parent writes are disabled")
 
         matching_children = [
             child

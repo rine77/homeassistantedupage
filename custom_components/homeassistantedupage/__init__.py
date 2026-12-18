@@ -99,6 +99,18 @@ async def _start_session_context_operation(lock, operation, on_cancel=None):
         raise
 
 
+async def _select_verified_student_context(hass, edupage, student_id, subdomain):
+    """Verify the server's /user marker while holding the session lock."""
+    previous_verification = getattr(edupage, "verify_server_marker", False)
+    edupage.verify_server_marker = True
+    try:
+        return await hass.async_add_executor_job(
+            edupage._select_student_context, student_id, subdomain
+        )
+    finally:
+        edupage.verify_server_marker = previous_verification
+
+
 async def _select_coordinator_context(hass: HomeAssistant, coordinator) -> None:
     """Re-establish the configured identity before a service call.
 
@@ -112,10 +124,8 @@ async def _select_coordinator_context(hass: HomeAssistant, coordinator) -> None:
         await coordinator.edupage.login(
             coordinator.username, coordinator.subdomain, session_id
         )
-    await hass.async_add_executor_job(
-        coordinator.edupage._select_student_context,
-        coordinator.student_id,
-        coordinator.subdomain,
+    await _select_verified_student_context(
+        hass, coordinator.edupage, coordinator.student_id, coordinator.subdomain
     )
 
 
@@ -522,16 +532,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await persist_rotated_session()
             if cancelled.is_set():
                 return None
-            previous_verification = getattr(
-                edupage, "verify_server_marker", False
+            student = await _select_verified_student_context(
+                hass, edupage, student_id, subdomain
             )
-            edupage.verify_server_marker = True
-            try:
-                student = await hass.async_add_executor_job(
-                    edupage._select_student_context, student_id, subdomain
-                )
-            finally:
-                edupage.verify_server_marker = previous_verification
             # A rotation confirmed by the context call is stored even if the
             # caller was cancelled meanwhile - nothing is published either way.
             await persist_rotated_session()

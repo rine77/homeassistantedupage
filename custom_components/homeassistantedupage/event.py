@@ -202,19 +202,8 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         author_name = getattr(author, "name", None) or author
         subject_id = additional_data.get("predmetid")
 
-        event_id = getattr(event, "event_id", None)
-        if grade_event_details_withheld(raw_type, self.coordinator.data):
-            # Keep the grade notification as a hint, but do not pass its text
-            # or additional_data: both can contain values for another child.
-            return {
-                "event_id": event_id,
-                "edupage_event_type": raw_type,
-                "student_id": self._student_id,
-                "student_name": self._student_name,
-                "timestamp": _serialize_value(getattr(event, "timestamp", None)),
-            }
         attributes = {
-            "event_id": event_id,
+            "event_id": getattr(event, "event_id", None),
             "edupage_event_type": raw_type,
             "student_id": self._student_id,
             "student_name": self._student_name,
@@ -271,6 +260,10 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
             # most once per poll so it is published at most once.
             handled_ids.add(event_id)
             raw_type = _event_type_value(event)
+            if grade_event_details_withheld(raw_type, self.coordinator.data):
+                # Even a redacted event would attribute a grade to this child
+                # by updating the event entity or triggering its automations.
+                continue
             mapped_type = _TYPE_MAP.get(raw_type)
             if raw_type == "homework":
                 status = event_match_status(

@@ -252,10 +252,10 @@ class Edupage:
     def _select_student_context(self, student_id, subdomain):
         """Select and verify the configured student using SDK/server evidence.
 
-        For setup and regular coordinator refreshes (``verify_server_marker``)
-        the wrapper additionally reads ``/user`` itself and verifies the
-        raw-page child marker from the same response whose data is adopted.
-        Writing service calls keep the previous single-request behaviour.
+        Setup, refresh and writing services enable ``verify_server_marker``.
+        The wrapper then reads ``/user`` itself and verifies the raw-page child
+        marker from the same response whose data is adopted. This verifies
+        selection at readback, not subsequent requests made in that context.
         """
         verify_server_marker = getattr(self, "verify_server_marker", False)
         try:

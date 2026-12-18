@@ -191,26 +191,135 @@ def test_setup_accepts_legacy_userhome_marker_without_edubar():
     assert api.data["loggedChild"] == CHILD_ID
 
 
-def test_writing_service_selection_does_not_issue_an_extra_user_request():
-    """Writing service calls keep the previous single SDK request."""
-    wrapper, api = _wrapper_with_api()
-    with requests_mock.Mocker(session=api.session) as http:
-        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page())
-        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+@pytest.mark.parametrize(
+    "marker", ["edubar-only", "missing", "conflicting", "mismatched"]
+)
+@pytest.mark.parametrize(
+    "service", ["choose_meal", "sign_off_meal", "rate_meal", "send_message"]
+)
+async def test_registered_writers_require_confirming_user_page(
+    hass, monkeypatch, service, marker
+):
+    """The SDK sends a dry write only after matching /user evidence."""
+    import asyncio
+    from base64 import b64decode
+    from datetime import date
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from urllib.parse import parse_qs
+    import zlib
+
+    from edupage_api.lunches import Meal, MealType, Menu, Rating
+    from ha_test_helpers import MockConfigEntry
+
+    from custom_components import homeassistantedupage as integration
+    from custom_components.homeassistantedupage.const import CONF_PHPSESSID, DOMAIN
+
+    day = date(2026, 12, 14)
+    day_text = day.isoformat()
+    boarder = "synthetic-boarder-for-child-42"
+    rating = Rating(day_text, boarder, 0, 0, 0, 0)
+    menu = Menu("Synthetic menu", "", "", "B", rating)
+    meal = Meal(
+        None, None, 2, ["A", "B"], None, "Lunch", [menu], day,
+        "A", MealType.LUNCH, boarder, "2",
+    )
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_PHPSESSID: "current-session"})
+    entry.add_to_hass(hass)
+    wrapper = Wrapper(hass, "previous-session")
+    coordinator = SimpleNamespace(
+        config_entry=entry, edupage=wrapper, username="synthetic-parent",
+        student_id=CHILD_ID, subdomain=SCHOOL, fetch_lock=asyncio.Lock(),
+        session_context_lock=asyncio.Lock(), async_request_refresh=AsyncMock(),
+        data={"canteen_menu": {day: [meal]}},
+    )
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    monkeypatch.setattr(integration, "_services_ready", False)
+    await integration._setup_services(hass)
+
+    meal_fields = {"date": day_text, "meal_type": "lunch"}
+    service_data = {
+        "choose_meal": {**meal_fields, "number": 2},
+        "sign_off_meal": meal_fields,
+        "rate_meal": {**meal_fields, "menu_number": "B", "quantity": 3, "quality": 7},
+        "send_message": {
+            "recipients": ["Confirmed Child" if marker == "edubar-only" else str(CHILD_ID)],
+            "body": "Synthetic message",
+        },
+    }[service]
+    confirming = {
+        "edubar-only": {"edubar_child": CHILD_ID},
+        "missing": {},
+        "conflicting": {"edubar_child": OTHER_CHILD_ID, "userhome_child": CHILD_ID},
+        "mismatched": {"edubar_child": OTHER_CHILD_ID},
+    }[marker]
+    origin = f"https://{SCHOOL}.edupage.org"
+    sdk_switch_page = _user_page(
+        userhome_child=None if marker == "edubar-only" else CHILD_ID,
+        student_firstname="Unconfirmed",
+    )
+    with requests_mock.Mocker(session=wrapper.api.session) as http:
+        http.get(f"{origin}/portal/", text=_account_page())
+        http.get(f"{origin}/login/switchchild", text="OK")
         http.get(
-            f"https://{SCHOOL}.edupage.org/user",
-            text=_user_page(edubar_child=CHILD_ID, userhome_child=CHILD_ID),
+            f"{origin}/user",
+            [
+                {"text": _user_page(userhome_child=CHILD_ID)},  # stored-session restore
+                {"text": sdk_switch_page},
+                {"text": _user_page(**confirming, student_firstname="Confirmed")},
+            ],
         )
+        http.post(f"{origin}/menu/", json={"error": ""})
+        http.post(f"{origin}/timeline/", json={"changes": [{"timelineid": 123}]})
 
-        student = wrapper._select_student_context(CHILD_ID, SCHOOL)
-        user_requests = [
-            request
-            for request in http.request_history
-            if request.url.endswith("/user")
-        ]
+        selection_error = None
+        try:
+            await hass.services.async_call(
+                DOMAIN, service, {"entry_id": entry.entry_id, **service_data}, blocking=True
+            )
+        except EdupageChildContextError as exc:
+            selection_error = exc
 
-    assert student.person_id == CHILD_ID
-    assert len(user_requests) == 1
+    requests = http.request_history
+    writes = [request for request in requests if request.method == "POST"]
+    if marker != "edubar-only":
+        assert writes == [], "unverified context reached the write endpoint"
+        assert selection_error is not None
+        coordinator.async_request_refresh.assert_not_awaited()
+    else:
+        assert selection_error is None
+        (write,) = writes
+        assert write.headers["Cookie"] == "PHPSESSID=current-session"
+        assert requests.index(write) > max(
+            i for i, req in enumerate(requests) if req.path == "/user"
+        )
+        form = parse_qs(write.text)
+        if service == "send_message":
+            assert write.path == "/timeline/"
+            assert write.qs["akcia"] == ["createitem"]
+            (encoded,) = form["eqap"]
+            compressed = b64decode(encoded.removeprefix("dz:"))
+            payload = parse_qs(zlib.decompress(compressed, -15).decode())
+            assert payload["selectedUser"] == ["Student42"]
+            assert payload["text"] == ["Synthetic message"]
+        elif service == "rate_meal":
+            assert write.path == "/menu/"
+            assert form == {
+                "akcia": ["ulozHodnotenia"], "stravnikid": [boarder],
+                "mysqlDate": [day_text], "jedlo_dna": ["2"],
+                "kvalita": ["7"], "mnozstvo": ["3"],
+            }
+        else:
+            assert write.path == "/menu/"
+            assert form["akcia"] == ["ulozJedlaStravnika"]
+            assert json.loads(form["jedlaStravnika"][0]) == {
+                "stravnikid": boarder, "mysqlDate": day_text,
+                "jids": {"2": "B" if service == "choose_meal" else "AX"},
+                "view": "pc_listok", "pravo": "Student",
+            }
+    assert [request.path for request in requests if request.method == "GET"] == [
+        "/user", "/portal/", "/login/switchchild", "/user", "/user",
+    ]
 
 
 def test_setup_raises_session_expired_when_new_user_fetch_is_login_page():

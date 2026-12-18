@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 GRADE_EVENT_TYPE = "znamka"
+_GRADE_NOTIFICATION_TYPES = {GRADE_EVENT_TYPE, "znamkydoc"}
 
 
 def grade_event_details_withheld(
@@ -17,7 +18,7 @@ def grade_event_details_withheld(
     types and student accounts are unaffected.
     """
     value = getattr(event_type, "value", None) or str(event_type or "")
-    if value != GRADE_EVENT_TYPE:
+    if value not in _GRADE_NOTIFICATION_TYPES:
         return False
     return not (coordinator_data or {}).get("grades_attributable", True)
 

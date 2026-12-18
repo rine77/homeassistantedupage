@@ -168,6 +168,8 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         """Return the grade referenced by an EduPage timeline event."""
         if event is None or not self.coordinator.data:
             return None
+        if not self.coordinator.data.get("grades_attributable", True):
+            return None
         return matching_grade(
             event,
             self.coordinator.data.get("grades", []) or [],

@@ -48,6 +48,7 @@ class Edupage:
         self.sessionid = sessionid
         self.api = APIEdupage()
         self.verify_server_marker = False
+        self.grades_attributable = True
 
     @staticmethod
     def _sent_session_values(jar, url: str) -> list[str]:
@@ -292,6 +293,7 @@ class Edupage:
                     raise EdupageChildContextError(
                         "Unable to establish the configured EduPage student context"
                     )
+                self.grades_attributable = True
                 return student
             except (BadCredentialsException, IndexError) as exc:
                 raise EdupageSessionExpired(
@@ -377,6 +379,10 @@ class Edupage:
             ]
             if len(matching_students) != 1:
                 raise ValueError("selected child is absent from the school data")
+            # Grade responses carry no child identity. On parent accounts a
+            # verified /user selection cannot prove which child a later grade
+            # response belongs to, so grade-derived sections stay unavailable.
+            self.grades_attributable = False
             return matching_students[0]
         except EdupageSessionExpired:
             raise

@@ -22,6 +22,7 @@ from .const import (
 from .calendar import _EXAM_TYPES, _parse_notification_date
 from .event import _event_type_value
 from .entity_helpers import compact_entity_name, student_device_info
+from .grade_helpers import grade_event_details_withheld
 
 _LOGGER = logging.getLogger("custom_components.homeassistant_edupage")
 
@@ -713,50 +714,55 @@ class EduPageNotificationSensor(StateRestoringSensor):
         events = []
 
         for event in notifications[:_MAX_EVENTS]:
+            raw_type = (
+                getattr(event.event_type, "value", None)
+                or str(event.event_type)
+            )
+            withheld_grade = grade_event_details_withheld(
+                raw_type, self.coordinator.data
+            )
             item = {
                 "id": event.event_id,
-                "type": (
-                        getattr(event.event_type, "value", None)
-                        or str(event.event_type)
-                ),
-                "text": event.text,
+                "type": raw_type,
                 "timestamp": event.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
             }
-
-            if item["type"] in NOTE_TYPES:
-                item.update(
-                    {
-                        key: value
-                        for key, value in note_attributes(event).items()
-                        if value is not None
-                    }
-                )
-
-            if event.additional_data:
-                if "date" in event.additional_data:
-                    item["deadline"] = event.additional_data["date"]
-                if "predmetid" in event.additional_data:
-                    item["subject"] = self._subject_name_by_id(
-                        event.additional_data["predmetid"]
+            if not withheld_grade:
+                item["text"] = event.text
+                if item["type"] in NOTE_TYPES:
+                    item.update(
+                        {
+                            key: value
+                            for key, value in note_attributes(event).items()
+                            if value is not None
+                        }
                     )
 
-            if event.author:
-                item["author"] = (
-                    event.author.name
-                    if hasattr(event.author, "name")
-                    else event.author
-                )
+                if event.additional_data:
+                    if "date" in event.additional_data:
+                        item["deadline"] = event.additional_data["date"]
+                    if "predmetid" in event.additional_data:
+                        item["subject"] = self._subject_name_by_id(
+                            event.additional_data["predmetid"]
+                        )
 
-            if (recipient := event_recipient(event)) is not None:
-                item["recipient"] = recipient
+                if event.author:
+                    item["author"] = (
+                        event.author.name
+                        if hasattr(event.author, "name")
+                        else event.author
+                    )
+
+                if (recipient := event_recipient(event)) is not None:
+                    item["recipient"] = recipient
 
             event_number = len(events) + 1
             flat_attributes = {
                 f"event_{event_number}_id": item["id"],
                 f"event_{event_number}_type": item["type"],
-                f"event_{event_number}_text": item["text"],
                 f"event_{event_number}_timestamp": item["timestamp"],
             }
+            if "text" in item:
+                flat_attributes[f"event_{event_number}_text"] = item["text"]
 
             for optional_key in (
                 "deadline",

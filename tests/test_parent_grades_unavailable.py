@@ -310,6 +310,105 @@ def test_parent_grade_event_enrichment_is_withheld(hass):
     assert entity._grade_for_event(event) is None
 
 
+async def test_parent_grade_notification_is_redacted_in_sensor_and_event_bus(hass):
+    """Grade notification text and additional_data never reach sensor or bus."""
+    from enum import Enum
+
+    from ha_test_helpers import async_capture_events
+
+    from custom_components.homeassistantedupage.event import (
+        EVENT_EDUPAGE,
+        EVENT_NEW_GRADE,
+        EduPageEventEntity,
+    )
+    from custom_components.homeassistantedupage.sensor import (
+        EduPageNotificationSensor,
+    )
+
+    class _EventType(str, Enum):
+        GRADE = "znamka"
+        HOMEWORK = "homework"
+
+    secret = "SYNTHETIC-GRADE-5-4711"
+    grade_event = SimpleNamespace(
+        event_id=901,
+        event_type=_EventType.GRADE,
+        text=f"Známka - Maths: {secret}",
+        timestamp=datetime(2026, 12, 14, 8, 0),
+        author=SimpleNamespace(name="Teacher"),
+        recipient="Other Child",
+        additional_data={
+            "predmetid": 1,
+            "grade": secret,
+            "-19": [{"udalostid": "43"}],
+        },
+        is_done=False,
+        is_starred=False,
+    )
+    homework_event = SimpleNamespace(
+        event_id=902,
+        event_type=_EventType.HOMEWORK,
+        text="Synthetic homework text",
+        timestamp=datetime(2026, 12, 14, 9, 0),
+        author=SimpleNamespace(name="Teacher"),
+        recipient="Synthetic Child",
+        additional_data={"date": "2026-12-15"},
+        is_done=False,
+        is_starred=False,
+    )
+    coordinator = _coordinator(hass, _withheld_data([], []))
+    coordinator.data["notifications"] = []
+
+    entity = EduPageEventEntity(coordinator, CHILD_ID, "Synthetic Child")
+    entity.async_write_ha_state = lambda: None
+    entity._trigger_event = lambda *args: None
+    events = async_capture_events(hass, EVENT_EDUPAGE)
+    coordinator.data["notifications"] = [grade_event, homework_event]
+    entity._handle_coordinator_update()
+    await hass.async_block_till_done()
+
+    sensor = EduPageNotificationSensor(
+        coordinator, CHILD_ID, "Synthetic Child", []
+    )
+    attrs = sensor.extra_state_attributes
+    serialized_attrs = json.dumps(attrs, default=str)
+    assert secret not in serialized_attrs
+    grade_items = [
+        item for item in attrs["events"] if item["id"] == grade_event.event_id
+    ]
+    assert len(grade_items) == 1
+    assert set(grade_items[0]) == {"id", "type", "timestamp"}
+    assert grade_items[0]["type"] == "znamka"
+    assert "event_1_text" not in attrs
+    assert "event_1_recipient" not in attrs
+    # Other notification types keep their existing content.
+    homework_items = [
+        item for item in attrs["events"] if item["id"] == homework_event.event_id
+    ]
+    assert homework_items[0]["text"] == "Synthetic homework text"
+    assert homework_items[0]["deadline"] == "2026-12-15"
+
+    grade_bus = [item.data for item in events if item.data["type"] == EVENT_NEW_GRADE]
+    assert len(grade_bus) == 1
+    payload = grade_bus[0]
+    assert json.dumps(payload, default=str).find(secret) == -1
+    assert payload["event_id"] == grade_event.event_id
+    assert payload["student_id"] == CHILD_ID
+    assert "text" not in payload
+    assert "additional_data" not in payload
+    assert "grade" not in payload
+    assert "subject" not in payload
+
+    homework_bus = [
+        item.data
+        for item in events
+        if item.data["edupage_event_type"] == "homework"
+    ]
+    assert len(homework_bus) == 1
+    assert homework_bus[0]["text"] == "Synthetic homework text"
+    assert homework_bus[0]["additional_data"] == {"date": "2026-12-15"}
+
+
 async def test_student_account_keeps_grade_sections():
     """Direct student accounts still fetch and publish their own grades."""
     edupage = MagicMock()

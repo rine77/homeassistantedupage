@@ -375,6 +375,8 @@ class EduPageAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
             CONF_STUDENT_NAME, "Unknown Student"
         )
         self._student_class_names = student.get("class_names", [])
+        self._student_group_names = student.get("group_names", [])
+        self._student_subject_names = student.get("subject_names", [])
         self._attr_name = compact_entity_name(
             self._student_name, "Assignments and exams"
         )
@@ -407,6 +409,8 @@ class EduPageAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
             self._student_id,
             self._student_name,
             self._student_class_names,
+            student_group_names=self._student_group_names,
+            student_subject_names=self._student_subject_names,
         ):
             return None
 

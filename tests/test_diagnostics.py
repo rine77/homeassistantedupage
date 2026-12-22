@@ -33,6 +33,54 @@ def _event(event_type, event_id, **kwargs):
     )
 
 
+def test_capability_summary_counts_unverified_groups_without_labels():
+    """Only aggregate counters are emitted, never group or subject labels."""
+    data = {
+        "student": {
+            "id": "student-1",
+            "name": "Private Student",
+            "class_names": ["7A"],
+            "group_names": ["G-Niveau"],
+            "subject_names": ["Mathe"],
+        },
+        "notifications": [
+            _event(
+                "homework",
+                1,
+                recipient="7A - M-Niveau · Mathe M-Niveau",
+                text="Secret homework",
+                additional_data={},
+            ),
+            _event(
+                "homework",
+                2,
+                recipient="7A - G-Niveau · Mathe G-Niveau",
+                text="Own homework",
+                additional_data={},
+            ),
+        ],
+        "grades": [],
+        "subjects": [],
+        "timetable": {},
+        "cancelled_lessons": {},
+        "canteen_menu": {},
+        "timetable_changes": [],
+        "missing_teachers": [],
+        "grades_per_term": {},
+        "data_ok": {},
+        "last_updated": "2026-09-20T12:00:00",
+    }
+
+    summary = _capability_summary(data)
+    encoded = json.dumps(summary, sort_keys=True)
+
+    assert summary["student_filter"]["group_label_count"] == 1
+    assert summary["student_filter"]["subject_label_count"] == 1
+    assert summary["student_filter"]["unverified_group_recipients"] == 1
+    for secret in ("G-Niveau", "M-Niveau", "Mathe", "Private Student"):
+        assert secret not in encoded
+
+
 def test_capability_summary_explains_filtering_assignments_and_grades():
     """Diagnostics expose processing counts, never the underlying content."""
     today = dt_util.now().date()

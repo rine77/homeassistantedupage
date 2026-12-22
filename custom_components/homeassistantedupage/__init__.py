@@ -235,6 +235,8 @@ async def _collect_data(edupage, student, student_name):
 
     timetable_data = {}
     timetable_data_canceled = {}
+    student_group_names: list[str] = []
+    student_subject_names: list[str] = []
     timetable_ok = False
     for offset in range(14):
         current_date = today + timedelta(days=offset)
@@ -254,6 +256,20 @@ async def _collect_data(edupage, student, student_name):
         canceled_lessons = []
         if timetable is not None:
             for lesson in timetable:
+                for group in getattr(lesson, "groups", None) or []:
+                    group_name = str(group).strip()
+                    if group_name and group_name not in student_group_names:
+                        student_group_names.append(group_name)
+                subject = getattr(lesson, "subject", None)
+                if subject is not None:
+                    for attribute in ("name", "short"):
+                        value = getattr(subject, attribute, None)
+                        subject_name = str(value).strip() if value else ""
+                        if (
+                            subject_name
+                            and subject_name not in student_subject_names
+                        ):
+                            student_subject_names.append(subject_name)
                 if not lesson.is_cancelled:
                     lessons_to_add.append(lesson)
                 else:
@@ -263,6 +279,10 @@ async def _collect_data(edupage, student, student_name):
         if canceled_lessons:
             timetable_data_canceled[current_date] = canceled_lessons
     data_ok["timetable"] = timetable_ok
+    if student_group_names:
+        student_data["group_names"] = student_group_names
+    if student_subject_names:
+        student_data["subject_names"] = student_subject_names
 
     canteen_menu_data = {}
     canteen_ok = False

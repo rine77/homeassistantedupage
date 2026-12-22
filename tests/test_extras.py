@@ -358,6 +358,32 @@ async def test_collect_data_preserves_student_when_only_grades_fail():
     assert isinstance(data["canteen_menu"], dict)
 
 
+async def test_collect_data_collects_student_group_and_subject_evidence():
+    """Own timetable groups and subjects feed sibling group attribution."""
+    edupage = _edupage_with_grades_failing()
+    edupage.get_grades = AsyncMock(return_value=[])
+    edupage.get_timetable = AsyncMock(
+        return_value=[
+            SimpleNamespace(
+                is_cancelled=False,
+                groups=["G-Niveau"],
+                subject=SimpleNamespace(name="Mathe", short="MAT"),
+            ),
+            SimpleNamespace(
+                is_cancelled=True,
+                groups=["M-Niveau"],
+                subject=SimpleNamespace(name="Mathe", short="MAT"),
+            ),
+            SimpleNamespace(is_cancelled=False, groups=None, subject=None),
+        ]
+    )
+
+    data = await _collect_data(edupage, _OkStudent(), "Max")
+
+    assert data["student"]["group_names"] == ["G-Niveau", "M-Niveau"]
+    assert data["student"]["subject_names"] == ["Mathe", "MAT"]
+
+
 async def test_collect_data_records_per_section_freshness():
     """A grades failure sets data_ok['grades']=False while other sections are ok."""
     edupage = _edupage_with_grades_failing()

@@ -243,6 +243,8 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
         current_ids = self._notification_ids()
         student_data = (self.coordinator.data or {}).get("student") or {}
         student_class_names = student_data.get("class_names") or []
+        student_group_names = student_data.get("group_names") or []
+        student_subject_names = student_data.get("subject_names") or []
         event_triggered = False
 
         # EduPage returns the newest notifications first. Trigger older new
@@ -271,6 +273,8 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
                     self._student_id,
                     self._student_name,
                     student_class_names,
+                    student_group_names=student_group_names,
+                    student_subject_names=student_subject_names,
                 )
                 if status == EVENT_UNKNOWN:
                     # The recipient may belong to this child's class, but class

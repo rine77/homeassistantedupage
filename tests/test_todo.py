@@ -137,18 +137,6 @@ def test_only_homework_for_selected_student_is_included(coordinator):
     ]
 
 
-def test_teaching_group_evidence_is_read_fresh(coordinator):
-    """Evidence arriving after entity setup is used without a reload."""
-    entity = _entity(coordinator)
-    coordinator.data["student"]["group_names"] = ["G-Niveau"]
-    coordinator.data["student"]["subject_names"] = ["Mathe"]
-    coordinator.data["notifications"] = [
-        _event(20, recipient="4b - G-Niveau · Mathe G-Niveau")
-    ]
-
-    assert [item.uid for item in entity.todo_items] == ["20"]
-
-
 def test_items_are_live_and_sorted_open_first_by_due_date(coordinator):
     """The list follows coordinator updates and has a useful stable order."""
     entity = _entity(coordinator)

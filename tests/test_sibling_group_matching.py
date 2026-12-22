@@ -278,9 +278,10 @@ def test_slj_label_matches_exact_group_and_not_only_the_subject():
         _status(recipient, classes=classes, subjects=["SLJ"])
         == EVENT_UNKNOWN
     )
+    # The subject prefix also has to be covered by the student's own data.
     assert (
         _status(recipient, classes=classes, groups=["gramatika"])
-        == EVENT_MATCH
+        == EVENT_UNKNOWN
     )
     assert (
         _status(
@@ -329,7 +330,8 @@ def test_details_report_unverified_group_reason():
     "recipient,expected",
     [
         ("6a - G-Niveau", EVENT_MATCH),
-        ("6a - G-Niveau · Mathe G-Niveau", EVENT_MATCH),
+        # Group evidence alone does not cover the foreign subject "Mathe".
+        ("6a - G-Niveau · Mathe G-Niveau", EVENT_UNKNOWN),
         ("6a · Geschichte", EVENT_MATCH),
         ("6a · Biologie", EVENT_UNKNOWN),
         ("6a - M-Niveau · Mathe M-Niveau", EVENT_UNKNOWN),

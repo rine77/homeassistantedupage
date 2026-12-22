@@ -207,6 +207,20 @@ def _matches_evidence(
     return False
 
 
+def _label_is_covered(
+    recipient_name: Any,
+    normalized_classes: list[str],
+    own_tokens: set[str],
+) -> bool:
+    """Return whether all remaining label tokens are structural, numeric or own."""
+    tokens = _normalize_tokens(
+        _strip_class_references(recipient_name, normalized_classes)
+    )
+    return _extras_covered(
+        tokens, own_tokens=own_tokens, allow_own_tokens=True
+    )
+
+
 def _label_like(
     recipient_name: str,
     normalized_recipient: str,
@@ -347,6 +361,8 @@ def event_match_details(
         if all(
             _matches_evidence(tokens, group_evidence, own_tokens)
             for tokens in group_tokens
+        ) and _label_is_covered(
+            recipient_name, normalized_classes, own_tokens
         ):
             return EVENT_MATCH, "group_matched"
         return EVENT_UNKNOWN, "group_unverified"
@@ -355,9 +371,15 @@ def event_match_details(
         subject_tokens = _normalize_tokens(
             _strip_class_references(subject_part, normalized_classes)
         )
-        if subject_tokens and (
-            _matches_evidence(subject_tokens, subject_evidence, own_tokens)
-            or _matches_evidence(subject_tokens, group_evidence, own_tokens)
+        if (
+            subject_tokens
+            and (
+                _matches_evidence(subject_tokens, subject_evidence, own_tokens)
+                or _matches_evidence(subject_tokens, group_evidence, own_tokens)
+            )
+            and _label_is_covered(
+                recipient_name, normalized_classes, own_tokens
+            )
         ):
             return EVENT_MATCH, "subject_matched"
         return EVENT_UNKNOWN, "subject_unverified"

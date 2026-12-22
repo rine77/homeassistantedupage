@@ -1,8 +1,8 @@
 <!--
 Translation: de
 Source: README.md
-Source commit: 8715662
-Source blob: daea4f1544f08c3459c305c5ecb43b896d869941
+Source commit: 3885b30
+Source blob: 6bb992621dc90285477d82be9744c27b842a7f5a
 -->
 
 <p align="center">
@@ -190,11 +190,11 @@ Die genauen Entitäts-IDs werden von Home Assistant vergeben und können von den
 | Sensor für den Durchschnitt des ersten Halbjahres | Numerischer Notendurchschnitt | Notenanzahl und Durchschnitte je Fach |
 | Sensor für den Durchschnitt des zweiten Halbjahres | Numerischer Notendurchschnitt | Notenanzahl und Durchschnitte je Fach |
 
-Nach der Einrichtung kann eine große Anzahl von Entitäten normal sein, da EduPage alle von der Schule angebotenen Fächer zurückgeben kann, auch solche, die der ausgewählte Schüler nicht belegt, sowie klassenähnliche Einträge. Öffne **Einstellungen → Geräte & Dienste → EduPage → Konfigurieren**, um Optionen zu ändern. Der Dialog bietet **Allgemeine Einstellungen** für den Stundenplan-Horizont (`timetable_days`, 1-28 Tage, Standard 14) und den Mensaabruf (`fetch_canteen`, standardmäßig aktiv) sowie **Fächerauswahl** für die Fächer, für die Notensensoren erstellt werden sollen. Änderungen an den allgemeinen Einstellungen lassen die Fächerauswahl unverändert, und andere EduPage-Entitäten sind von beiden Einstellungen nicht betroffen. Ist der Mensaabruf deaktiviert, werden alle Mensa-Anfragen übersprungen; der Mensakalender bleibt vorhanden, aber leer.
+Nach der Einrichtung kann eine große Anzahl von Entitäten normal sein, da EduPage alle von der Schule angebotenen Fächer zurückgeben kann, auch solche, die der ausgewählte Schüler nicht belegt, sowie klassenähnliche Einträge. Öffne **Einstellungen → Geräte & Dienste → EduPage → Konfigurieren**, um Optionen zu ändern. Der Dialog bietet **Allgemeine Einstellungen** für den Stundenplan-Horizont (`timetable_days`, 1-28 Tage, Standard 14) und den Mensaabruf (`fetch_canteen`, standardmäßig aktiv) sowie **Fächerauswahl** für die Fächer, für die Notensensoren erstellt werden sollen. Änderungen an den allgemeinen Einstellungen lassen die Fächerauswahl unverändert, und die Fächerauswahl steuert ausschließlich die fachbezogenen Sensoren. Die allgemeinen Einstellungen wirken auf den Stundenplan- und den Mensakalender. Ist der Mensaabruf deaktiviert, werden alle Mensa-Anfragen übersprungen; der Mensakalender bleibt vorhanden, aber leer.
 
-Die **Fächerauswahl** zeigt die Fächer, die beim Öffnen des Dialogs verfügbar waren, und hält diese Liste während des geöffneten Dialogs fest, sodass eine Aktualisierung im Hintergrund keine gespeicherte Auswahl verlieren kann. Zuvor ausgewählte Fächer, die gerade fehlen, bleiben gespeichert, und Abwahlen gelten für die angebotenen Fächer. Bestehende Installationen stellen weiterhin alle zurückgegebenen Fächer bereit, bis ausdrücklich eine Auswahl gespeichert wurde; das Speichern der vorausgewählten Standardauswahl erhält dieses dynamische Verhalten. Wird kein Fach ausgewählt, werden alle fachbezogenen Notensensoren deaktiviert.
+Die **Fächerauswahl** zeigt die Fächer, die beim Öffnen des Dialogs verfügbar waren, und hält diese Liste während des geöffneten Dialogs fest, sodass eine Aktualisierung im Hintergrund keine gespeicherte Auswahl verlieren kann. Zuvor ausgewählte Fächer, die gerade fehlen, bleiben gespeichert, und Abwahlen gelten für die angebotenen Fächer. Bestehende Installationen stellen weiterhin alle zurückgegebenen Fächer bereit, bis ausdrücklich eine Auswahl gespeichert wurde; das Speichern der vorausgewählten Standardauswahl erhält dieses dynamische Verhalten. Werden alle angebotenen Fächer abgewählt, werden die Notensensoren für diese Fächer deaktiviert; zuvor gespeicherte Fächer, die nicht angeboten werden, bleiben ausgewählt.
 
-Bietet EduPage gar keine Fächer an, zeigt der Fächerauswahl-Dialog ein Kontrollkästchen, um ausdrücklich keine Fachsensoren anzulegen. Bleibt es unmarkiert, gilt weiterhin das dynamische Verhalten.
+Bietet EduPage gar keine Fächer an und wurde noch keine Auswahl gespeichert, zeigt der Fächerauswahl-Dialog ein Kontrollkästchen, um ausdrücklich keine Fachsensoren anzulegen. Bleibt es unmarkiert, gilt weiterhin das dynamische Verhalten; eine zuvor gespeicherte Auswahl bleibt erhalten.
 
 ### Entitätsnamen
 

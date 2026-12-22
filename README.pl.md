@@ -1,8 +1,8 @@
 <!--
 Translation: pl
 Source: README.md
-Source commit: 8715662
-Source blob: daea4f1544f08c3459c305c5ecb43b896d869941
+Source commit: 3885b30
+Source blob: 6bb992621dc90285477d82be9744c27b842a7f5a
 -->
 
 <p align="center">
@@ -190,11 +190,11 @@ Dokładne identyfikatory encji są nadawane przez Home Assistant i mogą różni
 | Sensor średniej pierwszego semestru | Średnia ocen liczbowych | Liczba ocen i średnie dla poszczególnych przedmiotów |
 | Sensor średniej drugiego semestru | Średnia ocen liczbowych | Liczba ocen i średnie dla poszczególnych przedmiotów |
 
-Duża liczba encji po konfiguracji może być zjawiskiem normalnym, ponieważ EduPage może zwracać wszystkie przedmioty oferowane przez szkołę, także te, na które wybrany uczeń nie uczęszcza, oraz pozycje odpowiadające klasom. Otwórz **Ustawienia → Urządzenia i usługi → EduPage → Konfiguruj**, aby zmienić opcje. Dialog oferuje **Ustawienia ogólne** dla zakresu planu lekcji (`timetable_days`, 1-28 dni, domyślnie 14) i pobierania menu stołówki (`fetch_canteen`, domyślnie włączone) oraz **Wybór przedmiotów** dla przedmiotów, dla których mają zostać utworzone sensory ocen. Zmiana ustawień ogólnych nigdy nie zmienia wyboru przedmiotów, a wybór nie wpływa na pozostałe encje EduPage. Wyłączenie pobierania stołówki pomija wszystkie żądania dotyczące stołówki; kalendarz stołówki pozostaje dostępny, ale pusty.
+Duża liczba encji po konfiguracji może być zjawiskiem normalnym, ponieważ EduPage może zwracać wszystkie przedmioty oferowane przez szkołę, także te, na które wybrany uczeń nie uczęszcza, oraz pozycje odpowiadające klasom. Otwórz **Ustawienia → Urządzenia i usługi → EduPage → Konfiguruj**, aby zmienić opcje. Dialog oferuje **Ustawienia ogólne** dla zakresu planu lekcji (`timetable_days`, 1-28 dni, domyślnie 14) i pobierania menu stołówki (`fetch_canteen`, domyślnie włączone) oraz **Wybór przedmiotów** dla przedmiotów, dla których mają zostać utworzone sensory ocen. Zmiana ustawień ogólnych nigdy nie zmienia wyboru przedmiotów, a wybór przedmiotów steruje wyłącznie sensorami poszczególnych przedmiotów. Ustawienia ogólne wpływają na kalendarz planu lekcji i kalendarz stołówki. Wyłączenie pobierania stołówki pomija wszystkie żądania dotyczące stołówki; kalendarz stołówki pozostaje dostępny, ale pusty.
 
-**Wybór przedmiotów** wyświetla przedmioty dostępne w chwili otwarcia dialogu i utrzymuje tę listę bez zmian przez cały czas otwartego dialogu, więc aktualizacja w tle nie może utracić zapisanego wyboru. Wcześniej wybrane przedmioty, których obecnie brakuje, pozostają zapisane, a odznaczenia dotyczą przedmiotów oferowanych. Istniejące instalacje nadal udostępniają wszystkie zwrócone przedmioty, dopóki wybór nie zostanie jawnie zapisany; zapisanie wstępnie zaznaczonego domyślnego wyboru zachowuje to dynamiczne działanie. Niewybranie żadnego przedmiotu wyłącza wszystkie sensory ocen dla poszczególnych przedmiotów.
+**Wybór przedmiotów** wyświetla przedmioty dostępne w chwili otwarcia dialogu i utrzymuje tę listę bez zmian przez cały czas otwartego dialogu, więc aktualizacja w tle nie może utracić zapisanego wyboru. Wcześniej wybrane przedmioty, których obecnie brakuje, pozostają zapisane, a odznaczenia dotyczą przedmiotów oferowanych. Istniejące instalacje nadal udostępniają wszystkie zwrócone przedmioty, dopóki wybór nie zostanie jawnie zapisany; zapisanie wstępnie zaznaczonego domyślnego wyboru zachowuje to dynamiczne działanie. Odznaczenie wszystkich oferowanych przedmiotów wyłącza sensory ocen dla tych przedmiotów; wcześniej zapisane przedmioty, które nie są oferowane, pozostają wybrane.
 
-Jeśli EduPage nie oferuje żadnych przedmiotów, dialog wyboru przedmiotów pokazuje pole wyboru umożliwiające wyraźne nieutworzenie żadnych sensorów przedmiotów. Pozostawienie go niezaznaczonego zachowuje dynamiczne działanie.
+Jeśli EduPage nie oferuje żadnych przedmiotów i nie zapisano jeszcze żadnego wyboru, dialog wyboru przedmiotów pokazuje pole wyboru umożliwiające wyraźne nieutworzenie żadnych sensorów przedmiotów. Pozostawienie go niezaznaczonego zachowuje dynamiczne działanie; wcześniej zapisany wybór pozostaje zachowany.
 
 ### Nazwy encji
 

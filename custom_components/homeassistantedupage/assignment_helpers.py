@@ -148,29 +148,90 @@ def _contains_token_sequence(needle: list[str], haystack: list[str]) -> bool:
     )
 
 
-def _extra_tokens(longer: list[str], shorter: list[str]) -> list[str]:
-    """Return the tokens outside a contiguous shorter sequence."""
-    size = len(shorter)
-    for index in range(len(longer) - size + 1):
-        if longer[index : index + size] == shorter:
-            return longer[:index] + longer[index + size :]
-    return []
+# Words that turn an adjacent number into a class/year reference.
+_YEAR_STRUCTURE_TOKENS = {
+    "klasse",
+    "class",
+    "jahrgang",
+    "grade",
+    "year",
+}
+
+
+def _token_is_covered(
+    tokens: list[str],
+    index: int,
+    *,
+    own_tokens: set[str],
+    allow_own_tokens: bool,
+    allow_own_digits: bool = False,
+) -> bool:
+    """Return whether one label token may be ignored as structure/evidence.
+
+    A bare number is a distinguishing token (``Mathe 1``) unless it is bound
+    directly to a class/year word such as ``Klasse 6`` or ``6 Klasse``.
+    """
+    token = tokens[index]
+    if token in _STRUCTURE_TOKENS:
+        return True
+    if token.isdigit():
+        if (
+            index > 0 and tokens[index - 1] in _YEAR_STRUCTURE_TOKENS
+        ) or (
+            index + 1 < len(tokens)
+            and tokens[index + 1] in _YEAR_STRUCTURE_TOKENS
+        ):
+            return True
+        return allow_own_tokens and allow_own_digits and token in own_tokens
+    return allow_own_tokens and token in own_tokens
 
 
 def _extras_covered(
+    longer: list[str],
+    shorter: list[str],
+    *,
+    own_tokens: set[str],
+    allow_own_tokens: bool,
+) -> bool:
+    """Return whether tokens outside a contiguous shorter sequence are covered."""
+    size = len(shorter)
+    for start in range(len(longer) - size + 1):
+        if longer[start : start + size] != shorter:
+            continue
+        return all(
+            start <= index < start + size
+            or _token_is_covered(
+                longer,
+                index,
+                own_tokens=own_tokens,
+                allow_own_tokens=allow_own_tokens,
+            )
+            for index in range(len(longer))
+        )
+    return False
+
+
+def _all_tokens_covered(
     tokens: list[str],
     *,
     own_tokens: set[str],
     allow_own_tokens: bool,
 ) -> bool:
-    """Return whether extra tokens are structural, numeric or own evidence."""
-    for token in tokens:
-        if token in _STRUCTURE_TOKENS or token.isdigit():
-            continue
-        if allow_own_tokens and token in own_tokens:
-            continue
-        return False
-    return True
+    """Return whether every token may be ignored as structure/evidence.
+
+    Own numeric tokens are allowed here because this check runs after the
+    evidence match: an own group such as ``Mathe 1`` must cover its own digit.
+    """
+    return all(
+        _token_is_covered(
+            tokens,
+            index,
+            own_tokens=own_tokens,
+            allow_own_tokens=allow_own_tokens,
+            allow_own_digits=True,
+        )
+        for index in range(len(tokens))
+    )
 
 
 def _matches_evidence(
@@ -182,9 +243,9 @@ def _matches_evidence(
 
     Class references are removed from both sides before comparison. A label
     part matches when its token sequence equals the evidence, or when the
-    extra tokens of the longer side are covered by structure words, numbers
-    or (on the recipient side) by the student's own subjects/groups. The
-    evidence side does not get own-token coverage, so a shorter recipient
+    extra tokens of the longer side are covered by structure words, class/year
+    numbers or (on the recipient side) by the student's own subjects/groups.
+    The evidence side does not get own-token coverage, so a shorter recipient
     label cannot claim a longer own label merely by being contained in it.
     """
     if not part_tokens:
@@ -193,15 +254,19 @@ def _matches_evidence(
         if part_tokens == evidence_tokens:
             return True
         if _contains_token_sequence(evidence_tokens, part_tokens):
-            extra = _extra_tokens(part_tokens, evidence_tokens)
             if _extras_covered(
-                extra, own_tokens=own_tokens, allow_own_tokens=True
+                part_tokens,
+                evidence_tokens,
+                own_tokens=own_tokens,
+                allow_own_tokens=True,
             ):
                 return True
         elif _contains_token_sequence(part_tokens, evidence_tokens):
-            extra = _extra_tokens(evidence_tokens, part_tokens)
             if _extras_covered(
-                extra, own_tokens=own_tokens, allow_own_tokens=False
+                evidence_tokens,
+                part_tokens,
+                own_tokens=own_tokens,
+                allow_own_tokens=False,
             ):
                 return True
     return False
@@ -216,7 +281,7 @@ def _label_is_covered(
     tokens = _normalize_tokens(
         _strip_class_references(recipient_name, normalized_classes)
     )
-    return _extras_covered(
+    return _all_tokens_covered(
         tokens, own_tokens=own_tokens, allow_own_tokens=True
     )
 

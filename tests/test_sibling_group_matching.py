@@ -269,6 +269,30 @@ def test_structural_words_are_covered_but_foreign_tokens_are_not():
     )
 
 
+def test_group_numbers_are_distinguishing_unless_bound_to_year_words():
+    """A bare number is a group qualifier, not structure."""
+    for recipient in ("4b - Mathe 1", "4b Mathe 1"):
+        assert (
+            _status(recipient, classes=["4b"], groups=["Mathe"])
+            == EVENT_UNKNOWN
+        )
+        assert (
+            _status(recipient, classes=["4b"], groups=["Mathe 1"])
+            == EVENT_MATCH
+        )
+    assert (
+        _status("4b - Mathe 2", classes=["4b"], groups=["Mathe 1"])
+        == EVENT_UNKNOWN
+    )
+    assert (
+        _status("AES G-Niveau Klasse 6", classes=["6a"], groups=["AES G-Niveau"])
+        == EVENT_MATCH
+    )
+    assert (
+        _status("G-Niveau 6 Klasse", groups=["G-Niveau"]) == EVENT_MATCH
+    )
+
+
 def test_slj_label_matches_exact_group_and_not_only_the_subject():
     """Subject 'SLJ' alone does not prove group membership 'gramatika'."""
     recipient = "SLJ 4.A - gramatika"

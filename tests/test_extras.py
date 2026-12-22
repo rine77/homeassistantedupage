@@ -358,6 +358,21 @@ async def test_collect_data_preserves_student_when_only_grades_fail():
     assert isinstance(data["canteen_menu"], dict)
 
 
+async def test_collect_data_failed_timetable_fetch_leaves_evidence_empty():
+    """A timetable fetch failure leaves group/subject evidence absent."""
+    edupage = _edupage_with_grades_failing()
+    edupage.get_timetable = AsyncMock(
+        side_effect=RuntimeError("timetable unavailable")
+    )
+
+    data = await _collect_data(edupage, _OkStudent(), "Max")
+
+    assert data["data_ok"]["timetable"] is False
+    assert "group_names" not in data["student"]
+    assert "subject_names" not in data["student"]
+    assert data["student"] == {"id": 1, "name": "Max"}
+
+
 async def test_collect_data_collects_student_group_and_subject_evidence():
     """Own timetable groups and subjects feed sibling group attribution."""
     edupage = _edupage_with_grades_failing()

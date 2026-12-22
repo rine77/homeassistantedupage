@@ -269,6 +269,23 @@ def test_structural_words_are_covered_but_foreign_tokens_are_not():
     )
 
 
+def test_failed_timetable_evidence_is_unknown_not_no_match():
+    """A failed timetable fetch must never cascade into NO_MATCH."""
+    recipient = "6a - M-Niveau · Mathe M-Niveau"
+
+    assert (
+        _status(recipient, classes=["6a"], groups=[], subjects=[])
+        == EVENT_UNKNOWN
+    )
+    assert (
+        _status(recipient, classes=[], groups=[], subjects=[])
+        == EVENT_UNKNOWN
+    )
+    assert (
+        _triggers(recipient, classes=["6a"], groups=[], subjects=[]) is False
+    )
+
+
 def test_group_numbers_are_distinguishing_unless_bound_to_year_words():
     """A bare number is a group qualifier, not structure."""
     for recipient in ("4b - Mathe 1", "4b Mathe 1"):

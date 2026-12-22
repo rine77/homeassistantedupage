@@ -7,8 +7,11 @@ mocked so no live network or credentials are required.
 from unittest.mock import AsyncMock, MagicMock, patch
 from types import SimpleNamespace
 from custom_components.homeassistantedupage import _async_update_listener
+from custom_components.homeassistantedupage import const as edupage_const
+from custom_components.homeassistantedupage.config_flow import EdupageConfigFlow
 
 import pytest
+import voluptuous as vol
 
 from inspect import signature
 from homeassistant import config_entries, data_entry_flow
@@ -16,11 +19,13 @@ from homeassistant.core import HomeAssistant
 from edupage_api.exceptions import NotParentException
 
 from custom_components.homeassistantedupage.const import (
+    CONF_FETCH_CANTEEN,
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
     CONF_STUDENT_NAME,
     CONF_SUBDOMAIN,
     CONF_SUBJECT_IDS,
+    CONF_TIMETABLE_DAYS,
     DOMAIN,
 )
 
@@ -232,41 +237,237 @@ async def test_reconfigure_uses_reload(hass: HomeAssistant, config_entry):
     assert result["type"] is data_entry_flow.FlowResultType.ABORT
     assert result["reason"] == "reconfigured"
 
-async def test_options_flow_defaults_to_all_available_subjects(
+def _subject(subject_id: int, name: str):
+    return SimpleNamespace(subject_id=subject_id, name=name)
+
+
+def _coordinator_with_subjects(hass: HomeAssistant, entry_id: str, subjects):
+    coordinator = MagicMock()
+    coordinator.data = {"subjects": subjects}
+    hass.data[DOMAIN][entry_id] = coordinator
+    return coordinator
+
+
+async def _options_menu(hass: HomeAssistant, entry_id: str):
+    result = await hass.config_entries.options.async_init(entry_id)
+    assert result["type"] is data_entry_flow.FlowResultType.MENU
+    assert result["step_id"] == "init"
+    return result
+
+
+async def _open_options_step(hass: HomeAssistant, entry_id: str, step: str):
+    menu = await _options_menu(hass, entry_id)
+    result = await hass.config_entries.options.async_configure(
+        menu["flow_id"], {"next_step_id": step}
+    )
+    assert result["type"] is data_entry_flow.FlowResultType.FORM
+    assert result["step_id"] == step
+    return result
+
+
+async def test_options_menu_offers_general_settings_and_subjects(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """The options dialog starts with the two configuration areas."""
+    menu = await _options_menu(hass, config_entry.entry_id)
+
+    assert menu["menu_options"] == ["general", "subjects"]
+
+
+def test_options_flow_is_constructed_with_config_entry(config_entry):
+    """HA 2023.11 only exposes config_entry via OptionsFlowWithConfigEntry."""
+    flow = EdupageConfigFlow.async_get_options_flow(config_entry)
+
+    assert isinstance(flow, config_entries.OptionsFlowWithConfigEntry)
+    assert flow._config_entry is config_entry
+
+
+async def test_options_general_defaults_timetable_days_and_canteen(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """General settings keep their existing defaults."""
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    validated = result["data_schema"]({})
+
+    assert validated[CONF_TIMETABLE_DAYS] == 14
+    assert validated[CONF_FETCH_CANTEEN] is True
+    assert CONF_SUBJECT_IDS not in validated
+
+
+async def test_options_general_stores_timetable_days_and_canteen(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """Timetable horizon and canteen fetching are stored in options."""
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_TIMETABLE_DAYS: 21, CONF_FETCH_CANTEEN: False},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        CONF_TIMETABLE_DAYS: 21,
+        CONF_FETCH_CANTEEN: False,
+    }
+
+
+async def test_options_general_preserves_subject_ids_and_unrelated_options(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """General settings only replace their own two keys."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={
+            CONF_SUBJECT_IDS: ["1", "2"],
+            CONF_TIMETABLE_DAYS: 14,
+            CONF_FETCH_CANTEEN: True,
+            "unrelated": {"nested": [1]},
+        },
+    )
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_TIMETABLE_DAYS: 21, CONF_FETCH_CANTEEN: False},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        CONF_SUBJECT_IDS: ["1", "2"],
+        CONF_TIMETABLE_DAYS: 21,
+        CONF_FETCH_CANTEEN: False,
+        "unrelated": {"nested": [1]},
+    }
+
+
+async def test_options_general_preserves_explicit_empty_subject_selection(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """An explicitly empty subject selection survives general edits."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: []}
+    )
+    _coordinator_with_subjects(
+        hass, config_entry.entry_id, [_subject(1, "Mathematics")]
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_TIMETABLE_DAYS: 7, CONF_FETCH_CANTEEN: True},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        CONF_SUBJECT_IDS: [],
+        CONF_TIMETABLE_DAYS: 7,
+        CONF_FETCH_CANTEEN: True,
+    }
+
+
+async def test_options_general_never_overwrites_subject_ids_when_subjects_recover(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """Subjects appearing while the general dialog is open change nothing."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    coordinator = _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    coordinator.data = {
+        "subjects": [
+            _subject(1, "Mathematics"),
+            _subject(2, "English"),
+        ]
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_TIMETABLE_DAYS: 21, CONF_FETCH_CANTEEN: False},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        CONF_SUBJECT_IDS: ["1", "2"],
+        CONF_TIMETABLE_DAYS: 21,
+        CONF_FETCH_CANTEEN: False,
+    }
+
+
+async def test_options_general_validates_timetable_days_range(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """The timetable horizon must stay between 1 and 28 days."""
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    schema = result["data_schema"]
+
+    with pytest.raises(vol.Invalid):
+        schema({CONF_TIMETABLE_DAYS: 0})
+    with pytest.raises(vol.Invalid):
+        schema({CONF_TIMETABLE_DAYS: 29})
+    assert schema({CONF_TIMETABLE_DAYS: 1})[CONF_TIMETABLE_DAYS] == 1
+    assert schema({CONF_TIMETABLE_DAYS: 28})[CONF_TIMETABLE_DAYS] == 28
+
+
+async def test_options_subjects_default_to_all_available_subjects(
         hass: HomeAssistant,
         config_entry,
 ):
     """Existing entries default to all currently available subjects."""
-    maths = SimpleNamespace(subject_id=1, name="Mathematics")
-    english = SimpleNamespace(subject_id=2, name="English")
-    coordinator = MagicMock()
-    coordinator.data = {"subjects": [maths, english]}
-    hass.data[DOMAIN][config_entry.entry_id] = coordinator
-
-    result = await hass.config_entries.options.async_init(
-        config_entry.entry_id
+    _coordinator_with_subjects(
+        hass,
+        config_entry.entry_id,
+        [_subject(1, "Mathematics"), _subject(2, "English")],
     )
 
-    assert result["type"] is data_entry_flow.FlowResultType.FORM
-    assert result["step_id"] == "init"
-
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
     validated = result["data_schema"]({})
+
     assert set(validated[CONF_SUBJECT_IDS]) == {"1", "2"}
+    assert CONF_TIMETABLE_DAYS not in validated
 
 
-async def test_options_flow_stores_selected_subjects(
+async def test_options_subjects_store_selected_subjects(
         hass: HomeAssistant,
         config_entry,
 ):
     """The selected subject IDs are stored in the config entry options."""
-    maths = SimpleNamespace(subject_id=1, name="Mathematics")
-    english = SimpleNamespace(subject_id=2, name="English")
-    coordinator = MagicMock()
-    coordinator.data = {"subjects": [maths, english]}
-    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+    _coordinator_with_subjects(
+        hass,
+        config_entry.entry_id,
+        [_subject(1, "Mathematics"), _subject(2, "English")],
+    )
 
-    result = await hass.config_entries.options.async_init(
-        config_entry.entry_id
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
     )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -277,18 +478,17 @@ async def test_options_flow_stores_selected_subjects(
     assert config_entry.options == {CONF_SUBJECT_IDS: ["2"]}
 
 
-async def test_options_flow_allows_empty_selection(
+async def test_options_subjects_allow_empty_selection(
         hass: HomeAssistant,
         config_entry,
 ):
     """Users may disable all per-subject grade sensors."""
-    maths = SimpleNamespace(subject_id=1, name="Mathematics")
-    coordinator = MagicMock()
-    coordinator.data = {"subjects": [maths]}
-    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+    _coordinator_with_subjects(
+        hass, config_entry.entry_id, [_subject(1, "Mathematics")]
+    )
 
-    result = await hass.config_entries.options.async_init(
-        config_entry.entry_id
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
     )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -297,6 +497,300 @@ async def test_options_flow_allows_empty_selection(
 
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
     assert config_entry.options == {CONF_SUBJECT_IDS: []}
+
+
+async def test_options_subjects_keep_dynamic_behaviour_when_default_unchanged(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """Saving the prefilled default keeps the dynamic all-subjects mode."""
+    _coordinator_with_subjects(
+        hass,
+        config_entry.entry_id,
+        [_subject(1, "Mathematics"), _subject(2, "English")],
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1", "2"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert CONF_SUBJECT_IDS not in config_entry.options
+
+
+async def test_options_subjects_write_selection_when_changed_without_existing_selection(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """Any deviation from the prefilled default becomes an explicit selection."""
+    _coordinator_with_subjects(
+        hass,
+        config_entry.entry_id,
+        [_subject(1, "Mathematics"), _subject(2, "English")],
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["2"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {CONF_SUBJECT_IDS: ["2"]}
+
+
+async def test_options_subjects_keep_selection_when_no_subjects_offered(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """An empty subject list must not erase a saved selection."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["2"]}
+    )
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    validated = result["data_schema"]({})
+    assert CONF_SUBJECT_IDS not in validated
+    assert edupage_const.CONF_NO_SUBJECT_SENSORS not in validated
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {}
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {CONF_SUBJECT_IDS: ["2"]}
+
+
+async def test_options_subjects_keep_dynamic_behaviour_with_empty_offer(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """With nothing offered and no saved selection, the default stays dynamic."""
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    validated = result["data_schema"]({})
+    assert CONF_SUBJECT_IDS not in validated
+    assert validated[edupage_const.CONF_NO_SUBJECT_SENSORS] is False
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], validated
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert CONF_SUBJECT_IDS not in config_entry.options
+
+
+async def test_options_subjects_allow_explicit_empty_selection_with_empty_offer(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """An explicitly requested empty selection is possible even with no offer."""
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {edupage_const.CONF_NO_SUBJECT_SENSORS: True},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {CONF_SUBJECT_IDS: []}
+
+
+async def test_options_subjects_preserve_temporarily_missing_subject(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A subject absent from the current list keeps its saved selection."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    _coordinator_with_subjects(
+        hass, config_entry.entry_id, [_subject(1, "Mathematics")]
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    validated = result["data_schema"]({})
+    assert set(validated[CONF_SUBJECT_IDS]) == {"1"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1", "2"]
+
+
+async def test_options_subjects_keep_preserved_selection_when_subject_returns(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A missing subject returning while the dialog is open changes nothing."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    coordinator = _coordinator_with_subjects(
+        hass, config_entry.entry_id, [_subject(1, "Mathematics")]
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    coordinator.data = {
+        "subjects": [
+            _subject(1, "Mathematics"),
+            _subject(2, "English"),
+        ]
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1", "2"]
+
+
+async def test_options_subjects_remove_explicitly_deselected_subject(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A currently offered subject can still be deselected explicitly."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    _coordinator_with_subjects(
+        hass,
+        config_entry.entry_id,
+        [_subject(1, "Mathematics"), _subject(2, "English")],
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1"]
+
+
+async def test_options_subjects_keep_deselection_when_source_empties(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A visible deselection is kept even if the source empties before saving."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    coordinator = _coordinator_with_subjects(
+        hass,
+        config_entry.entry_id,
+        [_subject(1, "Mathematics"), _subject(2, "English")],
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    assert set(result["data_schema"]({})[CONF_SUBJECT_IDS]) == {"1", "2"}
+
+    coordinator.data = {"subjects": []}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1"]
+
+
+async def test_options_subjects_keep_snapshot_after_validation_error(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A rejected submission keeps the offer captured when the form opened."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1"]}
+    )
+    coordinator = _coordinator_with_subjects(
+        hass,
+        config_entry.entry_id,
+        [_subject(1, "Mathematics"), _subject(2, "English")],
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    coordinator.data = {"subjects": [_subject(3, "History")]}
+
+    with pytest.raises(vol.Invalid):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {CONF_SUBJECT_IDS: ["9"]},
+        )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["2"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["2"]
+
+
+async def test_options_subjects_snapshot_ignores_newly_offered_subjects(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A subject appearing after opening is not part of the frozen offer."""
+    _coordinator_with_subjects(
+        hass, config_entry.entry_id, [_subject(1, "Mathematics")]
+    )
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "subjects"
+    )
+    coordinator = hass.data[DOMAIN][config_entry.entry_id]
+    coordinator.data = {
+        "subjects": [
+            _subject(1, "Mathematics"),
+            _subject(2, "English"),
+        ]
+    }
+
+    with pytest.raises(vol.Invalid):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {CONF_SUBJECT_IDS: ["2"]},
+        )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert CONF_SUBJECT_IDS not in config_entry.options
+
 
 def _mark_entry_loaded(hass, entry):
     """The listener only acts on an entry that is fully set up."""

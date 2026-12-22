@@ -20,14 +20,21 @@ from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_FETCH_CANTEEN,
+    CONF_NO_SUBJECT_SENSORS,
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
     CONF_STUDENT_NAME,
     CONF_SUBDOMAIN,
     CONF_SUBJECT_IDS,
+    CONF_TIMETABLE_DAYS,
     CONF_TWO_FACTOR_CODE,
+    DEFAULT_FETCH_CANTEEN,
+    DEFAULT_TIMETABLE_DAYS,
     DOMAIN,
     ISSUE_TRACKER,
+    MAX_TIMETABLE_DAYS,
+    MIN_TIMETABLE_DAYS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,10 +65,10 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(
-        _config_entry: config_entries.ConfigEntry,
+        config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Return the options flow handler."""
-        return EdupageOptionsFlow()
+        return EdupageOptionsFlow(config_entry)
 
     def __init__(self) -> None:
         """Initialise the flow."""
@@ -528,61 +535,162 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return None
 
 
-class EdupageOptionsFlow(config_entries.OptionsFlow):
+class EdupageOptionsFlow(config_entries.OptionsFlowWithConfigEntry):
     """Handle EduPage integration options."""
 
     async def async_step_init(self, user_input=None):
-        """Select subjects for which grade sensors are created."""
-        coordinator = self.hass.data.get(DOMAIN, {}).get(
-            self.config_entry.entry_id
-        )
-        subjects = (
-            coordinator.data.get("subjects", [])
-            if coordinator is not None and coordinator.data
-            else []
+        """Offer the two independent configuration areas."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["general", "subjects"],
         )
 
-        subject_options = [
-            {
-                "value": str(subject.subject_id),
-                "label": subject.name,
-            }
-            for subject in sorted(
-                subjects,
-                key=lambda subject: subject.name.casefold(),
-            )
-        ]
-
+    async def async_step_general(self, user_input=None):
+        """Configure timetable horizon and canteen fetching."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            options = dict(self.config_entry.options)
+            options[CONF_TIMETABLE_DAYS] = int(user_input[CONF_TIMETABLE_DAYS])
+            options[CONF_FETCH_CANTEEN] = bool(user_input[CONF_FETCH_CANTEEN])
+            return self.async_create_entry(title="", data=options)
 
-        available_subject_ids = [
-            option["value"] for option in subject_options
-        ]
-        selected_subject_ids = self.config_entry.options.get(
-            CONF_SUBJECT_IDS,
-            available_subject_ids,
+        timetable_days = self.config_entry.options.get(
+            CONF_TIMETABLE_DAYS, DEFAULT_TIMETABLE_DAYS
         )
-        selected_subject_ids = [
-            str(subject_id)
-            for subject_id in selected_subject_ids
-            if str(subject_id) in available_subject_ids
-        ]
+        try:
+            timetable_days = int(timetable_days)
+        except (TypeError, ValueError):
+            timetable_days = DEFAULT_TIMETABLE_DAYS
+        timetable_days = max(
+            MIN_TIMETABLE_DAYS, min(MAX_TIMETABLE_DAYS, timetable_days)
+        )
+        fetch_canteen = bool(
+            self.config_entry.options.get(
+                CONF_FETCH_CANTEEN, DEFAULT_FETCH_CANTEEN
+            )
+        )
 
         return self.async_show_form(
-            step_id="init",
+            step_id="general",
             data_schema=vol.Schema(
                 {
                     vol.Required(
-                        CONF_SUBJECT_IDS,
-                        default=selected_subject_ids,
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=subject_options,
-                            multiple=True,
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    )
+                        CONF_TIMETABLE_DAYS,
+                        default=timetable_days,
+                    ): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(
+                            min=MIN_TIMETABLE_DAYS,
+                            max=MAX_TIMETABLE_DAYS,
+                        ),
+                    ),
+                    vol.Required(
+                        CONF_FETCH_CANTEEN,
+                        default=fetch_canteen,
+                    ): bool,
                 }
             ),
         )
+
+    async def async_step_subjects(self, user_input=None):
+        """Select the subjects for which grade sensors are created."""
+        if not hasattr(self, "_offered_subject_ids"):
+            coordinator = self.hass.data.get(DOMAIN, {}).get(
+                self.config_entry.entry_id
+            )
+            subjects = (
+                coordinator.data.get("subjects", [])
+                if coordinator is not None and coordinator.data
+                else []
+            )
+            subject_options = [
+                {
+                    "value": str(subject.subject_id),
+                    "label": subject.name,
+                }
+                for subject in sorted(
+                    subjects,
+                    key=lambda subject: subject.name.casefold(),
+                )
+            ]
+            existing_subject_ids = self.config_entry.options.get(
+                CONF_SUBJECT_IDS
+            )
+            self._subject_options = subject_options
+            self._offered_subject_ids = [
+                option["value"] for option in subject_options
+            ]
+            self._existing_subject_ids = (
+                [str(subject_id) for subject_id in existing_subject_ids]
+                if existing_subject_ids is not None
+                else None
+            )
+
+        if user_input is not None:
+            return self._save_subject_options(user_input)
+
+        offered_subject_ids = self._offered_subject_ids
+        existing_subject_ids = self._existing_subject_ids
+        if existing_subject_ids is None:
+            selected_subject_ids = list(offered_subject_ids)
+        else:
+            selected_subject_ids = [
+                subject_id
+                for subject_id in existing_subject_ids
+                if subject_id in offered_subject_ids
+            ]
+
+        schema_fields = {}
+        if self._subject_options:
+            schema_fields[
+                vol.Required(
+                    CONF_SUBJECT_IDS,
+                    default=selected_subject_ids,
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=self._subject_options,
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        elif existing_subject_ids is None:
+            schema_fields[
+                vol.Required(
+                    CONF_NO_SUBJECT_SENSORS,
+                    default=False,
+                )
+            ] = bool
+
+        return self.async_show_form(
+            step_id="subjects",
+            data_schema=vol.Schema(schema_fields),
+        )
+
+    def _save_subject_options(self, user_input):
+        """Save the subject selection using the snapshot taken at dialog open."""
+        options = dict(self.config_entry.options)
+        offered = self._offered_subject_ids
+        existing = self._existing_subject_ids
+        preserved = [
+            subject_id
+            for subject_id in existing or []
+            if subject_id not in offered
+        ]
+        if offered:
+            chosen = [
+                str(subject_id)
+                for subject_id in user_input.get(CONF_SUBJECT_IDS, [])
+            ]
+            if existing is None and set(chosen) == set(offered):
+                options.pop(CONF_SUBJECT_IDS, None)
+            else:
+                options[CONF_SUBJECT_IDS] = list(
+                    dict.fromkeys([*chosen, *preserved])
+                )
+        elif existing is not None:
+            options[CONF_SUBJECT_IDS] = list(existing)
+        elif user_input.get(CONF_NO_SUBJECT_SENSORS):
+            options[CONF_SUBJECT_IDS] = []
+        else:
+            options.pop(CONF_SUBJECT_IDS, None)
+        return self.async_create_entry(title="", data=options)

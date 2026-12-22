@@ -66,10 +66,30 @@
   "options": {
     "step": {
       "init": {
-        "title": "Select subjects",
+        "title": "EduPage options",
+        "description": "Choose which settings you want to change. Other EduPage sensors are not affected by these options.",
+        "menu_options": {
+          "general": "General settings",
+          "subjects": "Subject selection"
+        }
+      },
+      "general": {
+        "title": "General settings",
+        "description": "Configure how many timetable days are fetched and whether canteen menus are fetched.",
+        "data": {
+          "timetable_days": "Timetable days ahead",
+          "fetch_canteen": "Fetch canteen menus"
+        }
+      },
+      "subjects": {
+        "title": "Subject selection",
         "description": "Select the subjects for which grade sensors should be created. Other EduPage sensors are not affected.",
         "data": {
-          "subject_ids": "Subjects"
+          "subject_ids": "Subjects",
+          "no_subject_sensors": "Create no subject sensors"
+        },
+        "data_description": {
+          "no_subject_sensors": "No subjects are currently available from EduPage. Enable this option to explicitly create no grade subject sensors; otherwise all future subjects are included automatically."
         }
       }
     }

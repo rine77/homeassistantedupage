@@ -230,7 +230,8 @@ class EdupageCanteenCalendar(CoordinatorEntity, CalendarEntity):
         canteen_menu = self.coordinator.data.get("canteen_menu", {})
 
         if not canteen_menu:
-            _LOGGER.warning("CALENDAR Canteen menu data is missing.")
+            if getattr(self.coordinator, "fetch_canteen", True):
+                _LOGGER.warning("CALENDAR Canteen menu data is missing.")
             return events
 
         current_date = start_date.date()

@@ -116,8 +116,9 @@ release schedule.
 
 ## Installation
 
-Version 0.8.0 and later require Home Assistant 2023.11.0 or newer because the
-integration provides a native to-do entity.
+The current release requires Home Assistant 2025.1.4 or newer. Version 0.8.0
+and later already required Home Assistant 2023.11.0 because the integration
+provides a native to-do entity.
 
 ### HACS
 
@@ -192,9 +193,11 @@ The exact entity IDs are assigned by Home Assistant and may differ from the exam
 | First-term average sensor | Numeric grade average | Grade count and per-subject averages |
 | Second-term average sensor | Numeric grade average | Grade count and per-subject averages |
 
-Seeing many entities after setup can be expected because EduPage may return every subject offered by the school, including subjects not taken by the selected student and class-like entries. Open **Settings → Devices & services → EduPage → Configure** to select the subjects for which grade sensors should be created. Other EduPage entities are not affected by this selection.
+Seeing many entities after setup can be expected because EduPage may return every subject offered by the school, including subjects not taken by the selected student and class-like entries. Open **Settings → Devices & services → EduPage → Configure** to change options. The dialog offers **General settings** for the timetable horizon (`timetable_days`, 1-28 days, default 14) and canteen menu fetching (`fetch_canteen`, default on), and **Subject selection** for the subjects that should get grade sensors. Changing general settings never touches the subject selection, and the subject selection only controls the per-subject sensors. General settings affect the timetable and canteen calendars. Turning canteen fetching off skips all canteen requests; the canteen calendar stays present but stays empty.
 
-Existing installations continue to expose all returned subjects until a selection is explicitly saved. Selecting no subjects disables all per-subject grade sensors.
+**Subject selection** lists the subjects that were available when the dialog was opened and keeps that list fixed while the dialog is open, so a background update cannot lose a saved selection. Previously selected subjects that are currently missing stay saved, and deselections apply to the offered subjects. Existing installations continue to expose all returned subjects until a selection is explicitly saved; saving the prefilled default keeps that dynamic behaviour. Deselecting every offered subject disables the grade sensors for those subjects; previously saved subjects that are not offered stay selected.
+
+If EduPage offers no subjects at all and no selection has been saved yet, the subject dialog shows a checkbox to explicitly create no subject sensors. Leaving it unchecked keeps the dynamic behaviour; a previously saved selection stays saved.
 
 ### Entity names
 
@@ -245,7 +248,7 @@ See the [Home Assistant calendar documentation](https://www.home-assistant.io/in
 
 ### Canteen calendar
 
-The canteen calendar is created even when no menu is currently available. If supported by the school, it contains snack, lunch, and afternoon-snack events for the next 14 days.
+The canteen calendar is created even when no menu is currently available. If supported by the school and canteen fetching is enabled, it contains snack, lunch, and afternoon-snack events for the next 14 days.
 
 A missing or empty menu therefore results in an empty calendar rather than the entity being omitted. Not every school uses the EduPage canteen feature.
 
@@ -624,7 +627,7 @@ An unknown `entry_id` is rejected. This prevents a meal or message action from a
 
 ## Update interval
 
-EduPage data is fetched from the cloud approximately every 30 minutes. Timetable and canteen data are requested for the next 14 days. Changes are therefore not necessarily visible immediately.
+EduPage data is fetched from the cloud approximately every 30 minutes. Timetable data is requested for the configured horizon (14 days by default). Canteen data is requested for the next 14 days when canteen fetching is enabled. Changes are therefore not necessarily visible immediately.
 
 ### Temporary outages and stale data
 

@@ -1,8 +1,8 @@
 <!--
 Translation: de
 Source: README.md
-Source commit: 35a8f19
-Source blob: f33f3518adfc7f5188f86431393bebbeeaa7b5a0
+Source commit: 3885b30
+Source blob: 6bb992621dc90285477d82be9744c27b842a7f5a
 -->
 
 <p align="center">
@@ -116,7 +116,7 @@ Die Roadmap beschreibt Entwicklungsprioritäten und keinen festen Veröffentlich
 
 ## Installation
 
-Version 0.8.0 und neuer benötigen Home Assistant 2023.11.0 oder neuer, da die Integration eine native To-do-Entität bereitstellt.
+Die aktuelle Version benötigt Home Assistant 2025.1.4 oder neuer. Version 0.8.0 und neuer setzten bereits Home Assistant 2023.11.0 voraus, da die Integration eine native To-do-Entität bereitstellt.
 
 ### HACS
 
@@ -190,9 +190,11 @@ Die genauen Entitäts-IDs werden von Home Assistant vergeben und können von den
 | Sensor für den Durchschnitt des ersten Halbjahres | Numerischer Notendurchschnitt | Notenanzahl und Durchschnitte je Fach |
 | Sensor für den Durchschnitt des zweiten Halbjahres | Numerischer Notendurchschnitt | Notenanzahl und Durchschnitte je Fach |
 
-Nach der Einrichtung kann eine große Anzahl von Entitäten normal sein, da EduPage alle von der Schule angebotenen Fächer zurückgeben kann, auch solche, die der ausgewählte Schüler nicht belegt, sowie klassenähnliche Einträge. Öffne **Einstellungen → Geräte & Dienste → EduPage → Konfigurieren**, um die Fächer auszuwählen, für die Notensensoren erstellt werden sollen. Andere EduPage-Entitäten sind von dieser Auswahl nicht betroffen.
+Nach der Einrichtung kann eine große Anzahl von Entitäten normal sein, da EduPage alle von der Schule angebotenen Fächer zurückgeben kann, auch solche, die der ausgewählte Schüler nicht belegt, sowie klassenähnliche Einträge. Öffne **Einstellungen → Geräte & Dienste → EduPage → Konfigurieren**, um Optionen zu ändern. Der Dialog bietet **Allgemeine Einstellungen** für den Stundenplan-Horizont (`timetable_days`, 1-28 Tage, Standard 14) und den Mensaabruf (`fetch_canteen`, standardmäßig aktiv) sowie **Fächerauswahl** für die Fächer, für die Notensensoren erstellt werden sollen. Änderungen an den allgemeinen Einstellungen lassen die Fächerauswahl unverändert, und die Fächerauswahl steuert ausschließlich die fachbezogenen Sensoren. Die allgemeinen Einstellungen wirken auf den Stundenplan- und den Mensakalender. Ist der Mensaabruf deaktiviert, werden alle Mensa-Anfragen übersprungen; der Mensakalender bleibt vorhanden, aber leer.
 
-Bestehende Installationen stellen weiterhin alle zurückgegebenen Fächer bereit, bis ausdrücklich eine Auswahl gespeichert wurde. Wird kein Fach ausgewählt, werden alle fachbezogenen Notensensoren deaktiviert.
+Die **Fächerauswahl** zeigt die Fächer, die beim Öffnen des Dialogs verfügbar waren, und hält diese Liste während des geöffneten Dialogs fest, sodass eine Aktualisierung im Hintergrund keine gespeicherte Auswahl verlieren kann. Zuvor ausgewählte Fächer, die gerade fehlen, bleiben gespeichert, und Abwahlen gelten für die angebotenen Fächer. Bestehende Installationen stellen weiterhin alle zurückgegebenen Fächer bereit, bis ausdrücklich eine Auswahl gespeichert wurde; das Speichern der vorausgewählten Standardauswahl erhält dieses dynamische Verhalten. Werden alle angebotenen Fächer abgewählt, werden die Notensensoren für diese Fächer deaktiviert; zuvor gespeicherte Fächer, die nicht angeboten werden, bleiben ausgewählt.
+
+Bietet EduPage gar keine Fächer an und wurde noch keine Auswahl gespeichert, zeigt der Fächerauswahl-Dialog ein Kontrollkästchen, um ausdrücklich keine Fachsensoren anzulegen. Bleibt es unmarkiert, gilt weiterhin das dynamische Verhalten; eine zuvor gespeicherte Auswahl bleibt erhalten.
 
 ### Entitätsnamen
 
@@ -239,7 +241,7 @@ Weitere Informationen findest du in der [Kalenderdokumentation von Home Assistan
 
 ### Mensakalender
 
-Der Mensakalender wird auch dann erstellt, wenn derzeit kein Speiseplan verfügbar ist. Sofern die Schule dies unterstützt, enthält er Zwischenmahlzeiten, Mittagessen und Nachmittagsimbisse für die nächsten 14 Tage.
+Der Mensakalender wird auch dann erstellt, wenn derzeit kein Speiseplan verfügbar ist. Sofern die Schule dies unterstützt und der Mensaabruf aktiviert ist, enthält er Zwischenmahlzeiten, Mittagessen und Nachmittagsimbisse für die nächsten 14 Tage.
 
 Ein fehlender oder leerer Speiseplan führt daher zu einem leeren Kalender und nicht dazu, dass die Entität weggelassen wird. Nicht jede Schule nutzt die Mensafunktion von EduPage.
 
@@ -554,7 +556,7 @@ Eine unbekannte `entry_id` wird abgelehnt. Dadurch wird verhindert, dass eine Ma
 
 ## Aktualisierungsintervall
 
-EduPage-Daten werden ungefähr alle 30 Minuten aus der Cloud abgerufen. Stundenplan- und Mensadaten werden für die nächsten 14 Tage angefordert. Änderungen sind daher nicht unbedingt sofort sichtbar.
+EduPage-Daten werden ungefähr alle 30 Minuten aus der Cloud abgerufen. Stundenplandaten werden für den konfigurierten Horizont angefordert (standardmäßig 14 Tage). Mensadaten werden für die nächsten 14 Tage angefordert, wenn der Mensaabruf aktiviert ist. Änderungen sind daher nicht unbedingt sofort sichtbar.
 
 ### Vorübergehende Ausfälle und veraltete Daten
 

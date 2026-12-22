@@ -1,8 +1,8 @@
 <!--
 Translation: sk
 Source: README.md
-Source commit: 35a8f19
-Source blob: f33f3518adfc7f5188f86431393bebbeeaa7b5a0
+Source commit: 3885b30
+Source blob: 6bb992621dc90285477d82be9744c27b842a7f5a
 -->
 
 <p align="center">
@@ -116,7 +116,7 @@ Plán vývoja opisuje priority vývoja, nie pevný harmonogram vydávania verzi�
 
 ## Inštalácia
 
-Verzia 0.8.0 a novšie vyžadujú Home Assistant 2023.11.0 alebo novší, pretože integrácia poskytuje natívnu entitu zoznamu úloh.
+Aktuálna verzia vyžaduje Home Assistant 2025.1.4 alebo novší. Verzia 0.8.0 a novšie už vyžadovali Home Assistant 2023.11.0, pretože integrácia poskytuje natívnu entitu zoznamu úloh.
 
 ### HACS
 
@@ -190,9 +190,11 @@ Presné identifikátory entít prideľuje Home Assistant a môžu sa líšiť od
 | Senzor priemeru za prvý polrok | Číselný priemer známok | Počet známok a priemery jednotlivých predmetov |
 | Senzor priemeru za druhý polrok | Číselný priemer známok | Počet známok a priemery jednotlivých predmetov |
 
-Veľký počet entít po nastavení môže byť normálny, pretože EduPage môže vrátiť všetky predmety ponúkané školou vrátane tých, ktoré vybraný žiak nenavštevuje, a položiek pripomínajúcich triedy. Otvorte **Nastavenia → Zariadenia a služby → EduPage → Konfigurovať** a vyberte predmety, pre ktoré sa majú vytvoriť senzory známok. Tento výber neovplyvňuje ostatné entity EduPage.
+Veľký počet entít po nastavení môže byť normálny, pretože EduPage môže vrátiť všetky predmety ponúkané školou vrátane tých, ktoré vybraný žiak nenavštevuje, a položiek pripomínajúcich triedy. Otvorte **Nastavenia → Zariadenia a služby → EduPage → Konfigurovať** a zmeňte možnosti. Dialóg ponúka **Všeobecné nastavenia** pre horizont rozvrhu (`timetable_days`, 1-28 dní, predvolene 14) a načítavanie jedálnych lístkov (`fetch_canteen`, predvolene zapnuté) a **Výber predmetov** pre predmety, pre ktoré sa majú vytvoriť senzory známok. Zmena všeobecných nastavení nikdy nezmení výber predmetov a výber predmetov riadi iba senzory jednotlivých predmetov. Všeobecné nastavenia ovplyvňujú kalendár rozvrhu a kalendár jedálne. Vypnutie načítavania jedálne preskočí všetky požiadavky na jedáleň; kalendár jedálne zostane dostupný, ale prázdny.
 
-Existujúce inštalácie naďalej sprístupňujú všetky vrátené predmety, kým nie je výber výslovne uložený. Ak nevyberiete žiadny predmet, deaktivujú sa všetky senzory známok jednotlivých predmetov.
+**Výber predmetov** zobrazuje predmety dostupné pri otvorení dialógu a počas otvoreného dialógu tento zoznam nemení, takže aktualizácia na pozadí nemôže stratiť uložený výber. Skôr vybrané predmety, ktoré momentálne chýbajú, zostávajú uložené a zrušenie výberu sa vzťahuje na ponúkané predmety. Existujúce inštalácie naďalej sprístupňujú všetky vrátené predmety, kým nie je výber výslovne uložený; uloženie predvoleného predvybraného výberu zachová toto dynamické správanie. Ak zrušíte výber všetkých ponúkaných predmetov, deaktivujú sa senzory známok pre tieto predmety; skôr uložené predmety, ktoré sa neponúkajú, zostávajú vybrané.
+
+Ak EduPage neponúka žiadne predmety a zatiaľ nebol uložený žiadny výber, dialóg výberu predmetov zobrazí zaškrtávacie políčko na výslovné nevytvorenie žiadnych senzorov predmetov. Ak zostane nezaškrtnuté, zachová sa dynamické správanie; skôr uložený výber zostáva zachovaný.
 
 ### Názvy entít
 
@@ -239,7 +241,7 @@ Podrobnosti nájdete v [dokumentácii kalendára Home Assistant](https://www.hom
 
 ### Kalendár jedálne
 
-Kalendár jedálne sa vytvára aj vtedy, keď momentálne nie je dostupný jedálny lístok. Ak to škola podporuje, obsahuje udalosti pre desiatu, obed a olovrant na najbližších 14 dní.
+Kalendár jedálne sa vytvára aj vtedy, keď momentálne nie je dostupný jedálny lístok. Ak to škola podporuje a načítavanie jedálne je zapnuté, obsahuje udalosti pre desiatu, obed a olovrant na najbližších 14 dní.
 
 Chýbajúci alebo prázdny jedálny lístok teda znamená prázdny kalendár, nie vynechanie entity. Nie každá škola používa funkciu jedálne v EduPage.
 
@@ -554,7 +556,7 @@ Neznámy `entry_id` sa zamietne. Zabraňuje to náhodnému vykonaniu akcie týka
 
 ## Interval aktualizácie
 
-Údaje EduPage sa načítavajú z cloudu približne každých 30 minút. Údaje rozvrhu a jedálne sa vyžadujú na nasledujúcich 14 dní. Zmeny preto nemusia byť viditeľné okamžite.
+Údaje EduPage sa načítavajú z cloudu približne každých 30 minút. Údaje rozvrhu sa načítavajú pre nastavený horizont (predvolene 14 dní). Údaje jedálne sa načítavajú na nasledujúcich 14 dní, keď je načítavanie jedálne zapnuté. Zmeny preto nemusia byť viditeľné okamžite.
 
 ### Dočasné výpadky a neaktuálne údaje
 

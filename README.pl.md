@@ -1,8 +1,8 @@
 <!--
 Translation: pl
 Source: README.md
-Source commit: 35a8f19
-Source blob: f33f3518adfc7f5188f86431393bebbeeaa7b5a0
+Source commit: 3885b30
+Source blob: 6bb992621dc90285477d82be9744c27b842a7f5a
 -->
 
 <p align="center">
@@ -116,7 +116,7 @@ Plan rozwoju określa priorytety, a nie sztywny harmonogram wydań.
 
 ## Instalacja
 
-Wersja 0.8.0 i nowsze wymagają Home Assistant 2023.11.0 lub nowszego, ponieważ integracja udostępnia natywną encję listy zadań.
+Bieżąca wersja wymaga Home Assistant 2025.1.4 lub nowszego. Wersja 0.8.0 i nowsze wymagały już Home Assistant 2023.11.0, ponieważ integracja udostępnia natywną encję listy zadań.
 
 ### HACS
 
@@ -190,9 +190,11 @@ Dokładne identyfikatory encji są nadawane przez Home Assistant i mogą różni
 | Sensor średniej pierwszego semestru | Średnia ocen liczbowych | Liczba ocen i średnie dla poszczególnych przedmiotów |
 | Sensor średniej drugiego semestru | Średnia ocen liczbowych | Liczba ocen i średnie dla poszczególnych przedmiotów |
 
-Duża liczba encji po konfiguracji może być zjawiskiem normalnym, ponieważ EduPage może zwracać wszystkie przedmioty oferowane przez szkołę, także te, na które wybrany uczeń nie uczęszcza, oraz pozycje odpowiadające klasom. Otwórz **Ustawienia → Urządzenia i usługi → EduPage → Konfiguruj**, aby wybrać przedmioty, dla których mają zostać utworzone sensory ocen. Wybór nie wpływa na pozostałe encje EduPage.
+Duża liczba encji po konfiguracji może być zjawiskiem normalnym, ponieważ EduPage może zwracać wszystkie przedmioty oferowane przez szkołę, także te, na które wybrany uczeń nie uczęszcza, oraz pozycje odpowiadające klasom. Otwórz **Ustawienia → Urządzenia i usługi → EduPage → Konfiguruj**, aby zmienić opcje. Dialog oferuje **Ustawienia ogólne** dla zakresu planu lekcji (`timetable_days`, 1-28 dni, domyślnie 14) i pobierania menu stołówki (`fetch_canteen`, domyślnie włączone) oraz **Wybór przedmiotów** dla przedmiotów, dla których mają zostać utworzone sensory ocen. Zmiana ustawień ogólnych nigdy nie zmienia wyboru przedmiotów, a wybór przedmiotów steruje wyłącznie sensorami poszczególnych przedmiotów. Ustawienia ogólne wpływają na kalendarz planu lekcji i kalendarz stołówki. Wyłączenie pobierania stołówki pomija wszystkie żądania dotyczące stołówki; kalendarz stołówki pozostaje dostępny, ale pusty.
 
-Istniejące instalacje nadal udostępniają wszystkie zwrócone przedmioty, dopóki wybór nie zostanie jawnie zapisany. Niewybranie żadnego przedmiotu wyłącza wszystkie sensory ocen dla poszczególnych przedmiotów.
+**Wybór przedmiotów** wyświetla przedmioty dostępne w chwili otwarcia dialogu i utrzymuje tę listę bez zmian przez cały czas otwartego dialogu, więc aktualizacja w tle nie może utracić zapisanego wyboru. Wcześniej wybrane przedmioty, których obecnie brakuje, pozostają zapisane, a odznaczenia dotyczą przedmiotów oferowanych. Istniejące instalacje nadal udostępniają wszystkie zwrócone przedmioty, dopóki wybór nie zostanie jawnie zapisany; zapisanie wstępnie zaznaczonego domyślnego wyboru zachowuje to dynamiczne działanie. Odznaczenie wszystkich oferowanych przedmiotów wyłącza sensory ocen dla tych przedmiotów; wcześniej zapisane przedmioty, które nie są oferowane, pozostają wybrane.
+
+Jeśli EduPage nie oferuje żadnych przedmiotów i nie zapisano jeszcze żadnego wyboru, dialog wyboru przedmiotów pokazuje pole wyboru umożliwiające wyraźne nieutworzenie żadnych sensorów przedmiotów. Pozostawienie go niezaznaczonego zachowuje dynamiczne działanie; wcześniej zapisany wybór pozostaje zachowany.
 
 ### Nazwy encji
 
@@ -239,7 +241,7 @@ Więcej informacji zawiera [dokumentacja kalendarza Home Assistant](https://www.
 
 ### Kalendarz stołówki
 
-Kalendarz stołówki jest tworzony nawet wtedy, gdy aktualnie nie ma dostępnego jadłospisu. Jeśli szkoła obsługuje tę funkcję, zawiera zdarzenia dotyczące drugich śniadań, obiadów i podwieczorków na najbliższe 14 dni.
+Kalendarz stołówki jest tworzony nawet wtedy, gdy aktualnie nie ma dostępnego jadłospisu. Jeśli szkoła obsługuje tę funkcję i pobieranie stołówki jest włączone, zawiera zdarzenia dotyczące drugich śniadań, obiadów i podwieczorków na najbliższe 14 dni.
 
 Brak jadłospisu lub pusty jadłospis skutkuje więc pustym kalendarzem, a nie pominięciem encji. Nie każda szkoła korzysta z funkcji stołówki EduPage.
 
@@ -554,7 +556,7 @@ Nieznany `entry_id` jest odrzucany. Zapobiega to przypadkowemu wykonaniu akcji d
 
 ## Częstotliwość aktualizacji
 
-Dane EduPage są pobierane z chmury mniej więcej co 30 minut. Dane planu lekcji i stołówki są pobierane na najbliższe 14 dni. Zmiany nie muszą więc być widoczne natychmiast.
+Dane EduPage są pobierane z chmury mniej więcej co 30 minut. Dane planu lekcji są pobierane dla skonfigurowanego zakresu (domyślnie 14 dni). Dane stołówki są pobierane na najbliższe 14 dni, gdy pobieranie stołówki jest włączone. Zmiany nie muszą więc być widoczne natychmiast.
 
 ### Tymczasowe awarie i nieaktualne dane
 

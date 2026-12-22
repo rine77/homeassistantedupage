@@ -22,10 +22,16 @@ from edupage_api.lunches import MealType
 from edupage_api.grades import Term
 from .const import (
     DOMAIN,
+    CONF_FETCH_CANTEEN,
     CONF_PHPSESSID,
-    CONF_SUBDOMAIN,
     CONF_STUDENT_ID,
     CONF_STUDENT_NAME,
+    CONF_SUBDOMAIN,
+    CONF_TIMETABLE_DAYS,
+    DEFAULT_FETCH_CANTEEN,
+    DEFAULT_TIMETABLE_DAYS,
+    MAX_TIMETABLE_DAYS,
+    MIN_TIMETABLE_DAYS,
 )
 
 _LOGGER = logging.getLogger("custom_components.homeassistant_edupage")
@@ -146,7 +152,23 @@ async def _require_direct_student_for_write(hass: HomeAssistant, coordinator) ->
         raise ServiceValidationError(message) from exc
 
 
-async def _collect_data(edupage, student, student_name):
+def _option_timetable_days(value) -> int:
+    """Return a safe timetable horizon for option or direct input."""
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_TIMETABLE_DAYS
+    return max(MIN_TIMETABLE_DAYS, min(MAX_TIMETABLE_DAYS, days))
+
+
+async def _collect_data(
+    edupage,
+    student,
+    student_name,
+    *,
+    timetable_days=DEFAULT_TIMETABLE_DAYS,
+    fetch_canteen=DEFAULT_FETCH_CANTEEN,
+):
     """Gather all EduPage data sections for a student.
 
     Each optional data source is fetched independently. A failure in one
@@ -232,11 +254,12 @@ async def _collect_data(edupage, student, student_name):
         data_ok["notifications"] = False
 
     today = datetime.now().date()
+    timetable_days = _option_timetable_days(timetable_days)
 
     timetable_data = {}
     timetable_data_canceled = {}
     timetable_ok = False
-    for offset in range(14):
+    for offset in range(timetable_days):
         current_date = today + timedelta(days=offset)
         try:
             timetable = await edupage.get_timetable(
@@ -266,25 +289,26 @@ async def _collect_data(edupage, student, student_name):
 
     canteen_menu_data = {}
     canteen_ok = False
-    for offset in range(14):
-        current_date = today + timedelta(days=offset)
-        try:
-            meals = await edupage.get_meals(current_date)
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.warning(
-                "Failed to fetch meals data for %s: %s",
-                current_date,
-                e,
-            )
-            continue
-        canteen_ok = True
-        meals_to_add = []
-        if meals is not None:
-            for meal in (meals.snack, meals.lunch, meals.afternoon_snack):
-                if meal is not None and meal.menus:
-                    meals_to_add.append(meal)
-        if meals_to_add:
-            canteen_menu_data[current_date] = meals_to_add
+    if fetch_canteen:
+        for offset in range(14):
+            current_date = today + timedelta(days=offset)
+            try:
+                meals = await edupage.get_meals(current_date)
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Failed to fetch meals data for %s: %s",
+                    current_date,
+                    e,
+                )
+                continue
+            canteen_ok = True
+            meals_to_add = []
+            if meals is not None:
+                for meal in (meals.snack, meals.lunch, meals.afternoon_snack):
+                    if meal is not None and meal.menus:
+                        meals_to_add.append(meal)
+            if meals_to_add:
+                canteen_menu_data[current_date] = meals_to_add
     data_ok["canteen_menu"] = canteen_ok
 
     # Substitution / ringing extras for sensors.
@@ -471,6 +495,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     phpsessid = entry.data[CONF_PHPSESSID]
     student_id = entry.data[CONF_STUDENT_ID]
     stored_student_name = entry.data.get(CONF_STUDENT_NAME)
+    timetable_days = _option_timetable_days(
+        entry.options.get(CONF_TIMETABLE_DAYS, DEFAULT_TIMETABLE_DAYS)
+    )
+    fetch_canteen = bool(
+        entry.options.get(CONF_FETCH_CANTEEN, DEFAULT_FETCH_CANTEEN)
+    )
     edupage = Edupage(hass=hass, sessionid=phpsessid)
     session_context_lock = _session_context_lock(hass, _account_key(username))
     coordinator = None
@@ -562,7 +592,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 or stored_student_name
                 or str(student.person_id)
             )
-            data = await _collect_data(edupage, student, student_name)
+            data = await _collect_data(
+                edupage,
+                student,
+                student_name,
+                timetable_days=timetable_days,
+                fetch_canteen=fetch_canteen,
+            )
             await persist_rotated_session()
             return data
 
@@ -612,6 +648,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     setattr(coordinator, "student_id", student_id)
     setattr(coordinator, "username", username)
     setattr(coordinator, "subdomain", subdomain)
+    setattr(coordinator, "timetable_days", timetable_days)
+    setattr(coordinator, "fetch_canteen", fetch_canteen)
 
     try:
         hass.data[DOMAIN][entry.entry_id] = coordinator

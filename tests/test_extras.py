@@ -8,6 +8,7 @@ exercised without a live Home Assistant instance. Coordinator-based pieces use
 the pytest-homeassistant-custom-component ``hass`` fixture.
 """
 
+import logging
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -356,6 +357,58 @@ async def test_collect_data_preserves_student_when_only_grades_fail():
     assert data["grades"] == []
     assert isinstance(data["timetable"], dict)
     assert isinstance(data["canteen_menu"], dict)
+
+
+async def test_canteen_calendar_omits_missing_warning_when_disabled(
+        hass: HomeAssistant, caplog
+):
+    """A disabled canteen fetch is not reported as missing data."""
+    from custom_components.homeassistantedupage.calendar import (
+        EdupageCanteenCalendar,
+    )
+
+    coord = MagicMock()
+    coord.data = {"canteen_menu": {}}
+    coord.fetch_canteen = False
+    cal = EdupageCanteenCalendar(coord, {})
+    cal.hass = hass
+
+    with caplog.at_level(logging.WARNING):
+        events = await cal.async_get_events(
+            hass, datetime(2026, 9, 3), datetime(2026, 9, 4)
+        )
+
+    assert events == []
+    assert "Canteen menu data is missing" not in caplog.text
+
+
+async def test_collect_data_uses_configured_timetable_days_and_skips_canteen():
+    """Options control timetable horizon and skip all meal requests."""
+    edupage = _edupage_with_grades_failing()
+    edupage.get_meals = AsyncMock(return_value=None)
+
+    data = await _collect_data(
+        edupage,
+        _OkStudent(),
+        "Max",
+        timetable_days=21,
+        fetch_canteen=False,
+    )
+
+    assert edupage.get_timetable.await_count == 21
+    assert edupage.get_meals.await_count == 0
+    assert data["canteen_menu"] == {}
+    assert data["data_ok"]["timetable"] is True
+
+
+async def test_collect_data_defaults_keep_14_days_and_canteen():
+    """Defaults preserve the existing 14-day timetable and canteen fetch."""
+    edupage = _edupage_with_grades_failing()
+
+    await _collect_data(edupage, _OkStudent(), "Max")
+
+    assert edupage.get_timetable.await_count == 14
+    assert edupage.get_meals.await_count == 14
 
 
 async def test_collect_data_records_per_section_freshness():

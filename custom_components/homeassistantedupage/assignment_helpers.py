@@ -45,6 +45,19 @@ _LABEL_HINTS = (
     "class",
 )
 
+# Extra tokens that qualify a group/subject label beyond a shorter evidence
+# label. ``Mathe`` must not match ``Mathe M-Niveau`` just because the subject
+# token is contained; extra structural words such as ``Klasse 6`` are fine.
+_QUALIFIER_HINTS = (
+    "niveau",
+    "level",
+    "kurs",
+    "profil",
+    "profi",
+    "zweig",
+    "schwerpunkt",
+)
+
 
 def event_recipient(event: Any) -> Any:
     """Return a serializable recipient name when one is available."""
@@ -132,17 +145,42 @@ def _contains_token_sequence(needle: list[str], haystack: list[str]) -> bool:
     )
 
 
+def _extra_tokens(longer: list[str], shorter: list[str]) -> list[str]:
+    """Return the tokens outside a contiguous shorter sequence."""
+    size = len(shorter)
+    for index in range(len(longer) - size + 1):
+        if longer[index : index + size] == shorter:
+            return longer[:index] + longer[index + size :]
+    return []
+
+
+def _has_qualifier_token(tokens: list[str]) -> bool:
+    """Return whether any token qualifies a label (e.g. ``M-Niveau``)."""
+    return any(
+        hint in token for token in tokens for hint in _QUALIFIER_HINTS
+    )
+
+
 def _matches_evidence(
     part_tokens: list[str], evidence: list[list[str]]
 ) -> bool:
-    """Return whether a label part is backed by one of the student's labels."""
+    """Return whether a label part is backed by one of the student's labels.
+
+    Containment tolerates structural additions such as a class prefix or
+    ``Klasse 6``. A shorter evidence label must not swallow a longer label
+    that adds a qualifying token such as ``M-Niveau``.
+    """
     if not part_tokens:
         return False
     for evidence_tokens in evidence:
         if _contains_token_sequence(evidence_tokens, part_tokens):
-            return True
-        if _contains_token_sequence(part_tokens, evidence_tokens):
-            return True
+            extra = _extra_tokens(part_tokens, evidence_tokens)
+            if not _has_qualifier_token(extra):
+                return True
+        elif _contains_token_sequence(part_tokens, evidence_tokens):
+            extra = _extra_tokens(evidence_tokens, part_tokens)
+            if not _has_qualifier_token(extra):
+                return True
     return False
 
 

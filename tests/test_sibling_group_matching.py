@@ -218,6 +218,35 @@ def test_year_wide_group_label_without_class_is_matched_by_group():
     assert _status(recipient, classes=["6a"]) == EVENT_UNKNOWN
 
 
+def test_qualified_labels_do_not_match_a_shorter_evidence_label():
+    """'Mathe' must not swallow the longer sibling label 'Mathe M-Niveau'."""
+    assert _status("6a - Mathe M-Niveau", groups=["Mathe"]) == EVENT_UNKNOWN
+    assert _status("6a · Mathe M-Niveau", subjects=["Mathe"]) == EVENT_UNKNOWN
+    assert (
+        _status("6a - Mathe M-Niveau", groups=["Mathe M-Niveau"])
+        == EVENT_MATCH
+    )
+    assert (
+        _status("6a · Mathe M-Niveau", subjects=["Mathe M-Niveau"])
+        == EVENT_MATCH
+    )
+
+
+def test_structural_qualifiers_still_allow_eva_group_matching():
+    """A class/year suffix is not a qualifying difference for own groups."""
+    assert (
+        _status("AES G-Niveau Klasse 6", groups=["G-Niveau"])
+        == EVENT_MATCH
+    )
+    assert (
+        _status("G-Niveau Klasse 6", groups=["G-Niveau"]) == EVENT_MATCH
+    )
+    assert (
+        _status("6a - G-Niveau Klasse 6", groups=["G-Niveau"])
+        == EVENT_MATCH
+    )
+
+
 def test_slj_label_matches_exact_group_and_not_only_the_subject():
     """Subject 'SLJ' alone does not prove group membership 'gramatika'."""
     recipient = "SLJ 4.A - gramatika"

@@ -139,6 +139,23 @@ def test_sibling_assignments_are_ignored(assignments_calendar):
     ) is None
 
 
+def test_teaching_group_evidence_is_read_fresh(assignments_calendar):
+    """Evidence arriving after setup is used by the assignments calendar."""
+    assignments_calendar.coordinator.data["student"]["group_names"] = [
+        "G-Niveau"
+    ]
+    assignments_calendar.coordinator.data["student"]["subject_names"] = [
+        "Mathe"
+    ]
+
+    assert (
+        assignments_calendar._map_notification(
+            _notification(20, recipient="4b - G-Niveau · Mathe G-Niveau")
+        )
+        is not None
+    )
+
+
 async def test_get_events_filters_range_and_sorts(assignments_calendar):
     """Calendar queries return only events overlapping the requested range."""
     assignments_calendar.coordinator.data["notifications"] = [

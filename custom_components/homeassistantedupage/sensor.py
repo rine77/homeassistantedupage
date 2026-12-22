@@ -274,8 +274,6 @@ class EduPageAssignmentSensor(StateRestoringSensor):
         self._student_name = student_name or str(student_id)
         student = coordinator.data.get("student", {}) if coordinator.data else {}
         self._student_class_names = student.get("class_names", [])
-        self._student_group_names = student.get("group_names", [])
-        self._student_subject_names = student.get("subject_names", [])
         self._attr_device_info = student_device_info(
             student_id, self._student_name
         )
@@ -285,6 +283,10 @@ class EduPageAssignmentSensor(StateRestoringSensor):
         """Return the latest notification data."""
         if not self.coordinator.data:
             return []
+        student = self.coordinator.data.get("student") or {}
+        class_names = student.get("class_names") or []
+        group_names = student.get("group_names") or []
+        subject_names = student.get("subject_names") or []
         return [
             notification
             for notification in self.coordinator.data.get("notifications", [])
@@ -293,9 +295,9 @@ class EduPageAssignmentSensor(StateRestoringSensor):
                 notification,
                 self._student_id,
                 self._student_name,
-                self._student_class_names,
-                student_group_names=self._student_group_names,
-                student_subject_names=self._student_subject_names,
+                class_names,
+                student_group_names=group_names,
+                student_subject_names=subject_names,
             )
         ]
 

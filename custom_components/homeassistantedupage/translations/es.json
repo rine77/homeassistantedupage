@@ -67,11 +67,29 @@
     "step": {
       "init": {
         "title": "Opciones de EduPage",
-        "description": "Selecciona las asignaturas para las que se deben crear sensores de calificaciones, cuántos días de horario se deben obtener y si se deben obtener los menús de la cantina. Los demás sensores de EduPage no se verán afectados.",
+        "description": "Elige qué ajustes quieres cambiar. Los demás sensores de EduPage no se verán afectados por estas opciones.",
+        "menu_options": {
+          "general": "Ajustes generales",
+          "subjects": "Selección de asignaturas"
+        }
+      },
+      "general": {
+        "title": "Ajustes generales",
+        "description": "Configura cuántos días de horario se obtienen y si se obtienen los menús de la cantina.",
         "data": {
-          "subject_ids": "Asignaturas",
           "timetable_days": "Días de horario hacia adelante",
           "fetch_canteen": "Cargar menús de la cantina"
+        }
+      },
+      "subjects": {
+        "title": "Selección de asignaturas",
+        "description": "Selecciona las asignaturas para las que se deben crear sensores de calificaciones. Los demás sensores de EduPage no se verán afectados.",
+        "data": {
+          "subject_ids": "Asignaturas",
+          "no_subject_sensors": "No crear sensores de asignaturas"
+        },
+        "data_description": {
+          "no_subject_sensors": "Actualmente EduPage no ofrece asignaturas. Activa esta opción para no crear sensores de calificaciones por asignatura de forma explícita; de lo contrario, las asignaturas futuras se incluirán automáticamente."
         }
       }
     }

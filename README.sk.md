@@ -1,8 +1,8 @@
 <!--
 Translation: sk
 Source: README.md
-Source commit: b644bbb
-Source blob: d94201f7ef9990e70a7a7ff89deb93df03b6b913
+Source commit: 23923ff
+Source blob: cfd617ee03b03beb08c2c29b5490c06b06fedfeb
 -->
 
 <p align="center">
@@ -190,11 +190,11 @@ Presné identifikátory entít prideľuje Home Assistant a môžu sa líšiť od
 | Senzor priemeru za prvý polrok | Číselný priemer známok | Počet známok a priemery jednotlivých predmetov |
 | Senzor priemeru za druhý polrok | Číselný priemer známok | Počet známok a priemery jednotlivých predmetov |
 
-Veľký počet entít po nastavení môže byť normálny, pretože EduPage môže vrátiť všetky predmety ponúkané školou vrátane tých, ktoré vybraný žiak nenavštevuje, a položiek pripomínajúcich triedy. Otvorte **Nastavenia → Zariadenia a služby → EduPage → Konfigurovať** a vyberte predmety, pre ktoré sa majú vytvoriť senzory známok. Tento výber neovplyvňuje ostatné entity EduPage.
+Veľký počet entít po nastavení môže byť normálny, pretože EduPage môže vrátiť všetky predmety ponúkané školou vrátane tých, ktoré vybraný žiak nenavštevuje, a položiek pripomínajúcich triedy. Otvorte **Nastavenia → Zariadenia a služby → EduPage → Konfigurovať** a zmeňte možnosti. Dialóg ponúka **Všeobecné nastavenia** pre horizont rozvrhu (`timetable_days`, 1-28 dní, predvolene 14) a načítavanie jedálnych lístkov (`fetch_canteen`, predvolene zapnuté) a **Výber predmetov** pre predmety, pre ktoré sa majú vytvoriť senzory známok. Zmena všeobecných nastavení nikdy nezmení výber predmetov a tento výber neovplyvňuje ostatné entity EduPage. Vypnutie načítavania jedálne preskočí všetky požiadavky na jedáleň; kalendár jedálne zostane dostupný, ale prázdny.
 
-Existujúce inštalácie naďalej sprístupňujú všetky vrátené predmety, kým nie je výber výslovne uložený. Ak nevyberiete žiadny predmet, deaktivujú sa všetky senzory známok jednotlivých predmetov.
+**Výber predmetov** zobrazuje predmety dostupné pri otvorení dialógu a počas otvoreného dialógu tento zoznam nemení, takže aktualizácia na pozadí nemôže stratiť uložený výber. Skôr vybrané predmety, ktoré momentálne chýbajú, zostávajú uložené a zrušenie výberu sa vzťahuje na ponúkané predmety. Existujúce inštalácie naďalej sprístupňujú všetky vrátené predmety, kým nie je výber výslovne uložený; uloženie predvoleného predvybraného výberu zachová toto dynamické správanie. Ak nevyberiete žiadny predmet, deaktivujú sa všetky senzory známok jednotlivých predmetov.
 
-Rovnaký dialóg riadi aj horizont rozvrhu (`timetable_days`, 1-28 dní, predvolene 14) a to, či sa majú načítavať jedálne lístky (`fetch_canteen`, predvolene zapnuté). Vypnutie načítavania jedálne preskočí všetky požiadavky na jedáleň; kalendár jedálne zostane dostupný, ale prázdny.
+Ak EduPage neponúka žiadne predmety, dialóg výberu predmetov zobrazí zaškrtávacie políčko na výslovné nevytvorenie žiadnych senzorov predmetov. Ak zostane nezaškrtnuté, zachová sa dynamické správanie.
 
 ### Názvy entít
 

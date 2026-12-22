@@ -192,11 +192,11 @@ The exact entity IDs are assigned by Home Assistant and may differ from the exam
 | First-term average sensor | Numeric grade average | Grade count and per-subject averages |
 | Second-term average sensor | Numeric grade average | Grade count and per-subject averages |
 
-Seeing many entities after setup can be expected because EduPage may return every subject offered by the school, including subjects not taken by the selected student and class-like entries. Open **Settings → Devices & services → EduPage → Configure** to select the subjects for which grade sensors should be created. Other EduPage entities are not affected by this selection.
+Seeing many entities after setup can be expected because EduPage may return every subject offered by the school, including subjects not taken by the selected student and class-like entries. Open **Settings → Devices & services → EduPage → Configure** to change options. The dialog offers **General settings** for the timetable horizon (`timetable_days`, 1-28 days, default 14) and canteen menu fetching (`fetch_canteen`, default on), and **Subject selection** for the subjects that should get grade sensors. Changing general settings never touches the subject selection, and other EduPage entities are not affected by either setting. Turning canteen fetching off skips all canteen requests; the canteen calendar stays present but stays empty.
 
-Existing installations continue to expose all returned subjects until a selection is explicitly saved. Selecting no subjects disables all per-subject grade sensors.
+**Subject selection** lists the subjects that were available when the dialog was opened and keeps that list fixed while the dialog is open, so a background update cannot lose a saved selection. Previously selected subjects that are currently missing stay saved, and deselections apply to the offered subjects. Existing installations continue to expose all returned subjects until a selection is explicitly saved; saving the prefilled default keeps that dynamic behaviour. Selecting no subjects disables all per-subject grade sensors.
 
-The same dialog also controls the timetable horizon (`timetable_days`, 1-28 days, default 14) and whether canteen menus are fetched (`fetch_canteen`, default on). Turning canteen fetching off skips all canteen requests; the canteen calendar stays present but stays empty.
+If EduPage offers no subjects at all, the subject dialog shows a checkbox to explicitly create no subject sensors. Leaving it unchecked keeps the dynamic behaviour.
 
 ### Entity names
 

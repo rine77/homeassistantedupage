@@ -8,6 +8,7 @@ CONF_STUDENT_ID = "student_id"
 CONF_STUDENT_NAME = "student_name"
 CONF_TWO_FACTOR_CODE = "two_factor_code"
 CONF_SUBJECT_IDS = "subject_ids"
+CONF_NO_SUBJECT_SENSORS = "no_subject_sensors"
 CONF_TIMETABLE_DAYS = "timetable_days"
 CONF_FETCH_CANTEEN = "fetch_canteen"
 DEFAULT_TIMETABLE_DAYS = 14

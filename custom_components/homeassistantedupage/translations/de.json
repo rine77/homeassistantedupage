@@ -66,11 +66,29 @@
     "step": {
       "init": {
         "title": "EduPage-Optionen",
-        "description": "Wählen Sie die Fächer aus, für die Notensensoren erstellt werden sollen, wie viele Tage des Stundenplans abgerufen werden und ob Mensa-Speisepläne abgerufen werden sollen. Andere EduPage-Sensoren sind davon nicht betroffen.",
+        "description": "Wählen Sie, welche Einstellungen Sie ändern möchten. Andere EduPage-Sensoren sind davon nicht betroffen.",
+        "menu_options": {
+          "general": "Allgemeine Einstellungen",
+          "subjects": "Fächerauswahl"
+        }
+      },
+      "general": {
+        "title": "Allgemeine Einstellungen",
+        "description": "Legen Sie fest, wie viele Tage des Stundenplans abgerufen werden und ob Mensa-Speisepläne abgerufen werden sollen.",
         "data": {
-          "subject_ids": "Fächer",
           "timetable_days": "Stundenplan-Tage im Voraus",
           "fetch_canteen": "Mensa-Speisepläne abrufen"
+        }
+      },
+      "subjects": {
+        "title": "Fächerauswahl",
+        "description": "Wählen Sie die Fächer aus, für die Notensensoren erstellt werden sollen. Andere EduPage-Sensoren sind davon nicht betroffen.",
+        "data": {
+          "subject_ids": "Fächer",
+          "no_subject_sensors": "Keine Fachsensoren anlegen"
+        },
+        "data_description": {
+          "no_subject_sensors": "Derzeit sind keine Fächer von EduPage verfügbar. Aktivieren Sie diese Option, um ausdrücklich keine Notensensoren pro Fach anzulegen; andernfalls werden künftige Fächer automatisch einbezogen."
         }
       }
     }

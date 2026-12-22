@@ -1,8 +1,8 @@
 <!--
 Translation: pl
 Source: README.md
-Source commit: b644bbb
-Source blob: d94201f7ef9990e70a7a7ff89deb93df03b6b913
+Source commit: 23923ff
+Source blob: cfd617ee03b03beb08c2c29b5490c06b06fedfeb
 -->
 
 <p align="center">
@@ -190,11 +190,11 @@ Dokładne identyfikatory encji są nadawane przez Home Assistant i mogą różni
 | Sensor średniej pierwszego semestru | Średnia ocen liczbowych | Liczba ocen i średnie dla poszczególnych przedmiotów |
 | Sensor średniej drugiego semestru | Średnia ocen liczbowych | Liczba ocen i średnie dla poszczególnych przedmiotów |
 
-Duża liczba encji po konfiguracji może być zjawiskiem normalnym, ponieważ EduPage może zwracać wszystkie przedmioty oferowane przez szkołę, także te, na które wybrany uczeń nie uczęszcza, oraz pozycje odpowiadające klasom. Otwórz **Ustawienia → Urządzenia i usługi → EduPage → Konfiguruj**, aby wybrać przedmioty, dla których mają zostać utworzone sensory ocen. Wybór nie wpływa na pozostałe encje EduPage.
+Duża liczba encji po konfiguracji może być zjawiskiem normalnym, ponieważ EduPage może zwracać wszystkie przedmioty oferowane przez szkołę, także te, na które wybrany uczeń nie uczęszcza, oraz pozycje odpowiadające klasom. Otwórz **Ustawienia → Urządzenia i usługi → EduPage → Konfiguruj**, aby zmienić opcje. Dialog oferuje **Ustawienia ogólne** dla zakresu planu lekcji (`timetable_days`, 1-28 dni, domyślnie 14) i pobierania menu stołówki (`fetch_canteen`, domyślnie włączone) oraz **Wybór przedmiotów** dla przedmiotów, dla których mają zostać utworzone sensory ocen. Zmiana ustawień ogólnych nigdy nie zmienia wyboru przedmiotów, a wybór nie wpływa na pozostałe encje EduPage. Wyłączenie pobierania stołówki pomija wszystkie żądania dotyczące stołówki; kalendarz stołówki pozostaje dostępny, ale pusty.
 
-Istniejące instalacje nadal udostępniają wszystkie zwrócone przedmioty, dopóki wybór nie zostanie jawnie zapisany. Niewybranie żadnego przedmiotu wyłącza wszystkie sensory ocen dla poszczególnych przedmiotów.
+**Wybór przedmiotów** wyświetla przedmioty dostępne w chwili otwarcia dialogu i utrzymuje tę listę bez zmian przez cały czas otwartego dialogu, więc aktualizacja w tle nie może utracić zapisanego wyboru. Wcześniej wybrane przedmioty, których obecnie brakuje, pozostają zapisane, a odznaczenia dotyczą przedmiotów oferowanych. Istniejące instalacje nadal udostępniają wszystkie zwrócone przedmioty, dopóki wybór nie zostanie jawnie zapisany; zapisanie wstępnie zaznaczonego domyślnego wyboru zachowuje to dynamiczne działanie. Niewybranie żadnego przedmiotu wyłącza wszystkie sensory ocen dla poszczególnych przedmiotów.
 
-Ten sam dialog steruje także zakresem planu lekcji (`timetable_days`, 1-28 dni, domyślnie 14) oraz tym, czy pobierać menu stołówki (`fetch_canteen`, domyślnie włączone). Wyłączenie pobierania stołówki pomija wszystkie żądania dotyczące stołówki; kalendarz stołówki pozostaje dostępny, ale pusty.
+Jeśli EduPage nie oferuje żadnych przedmiotów, dialog wyboru przedmiotów pokazuje pole wyboru umożliwiające wyraźne nieutworzenie żadnych sensorów przedmiotów. Pozostawienie go niezaznaczonego zachowuje dynamiczne działanie.
 
 ### Nazwy encji
 

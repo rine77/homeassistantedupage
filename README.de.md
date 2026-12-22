@@ -1,8 +1,8 @@
 <!--
 Translation: de
 Source: README.md
-Source commit: b644bbb
-Source blob: d94201f7ef9990e70a7a7ff89deb93df03b6b913
+Source commit: 23923ff
+Source blob: cfd617ee03b03beb08c2c29b5490c06b06fedfeb
 -->
 
 <p align="center">
@@ -190,11 +190,11 @@ Die genauen Entitäts-IDs werden von Home Assistant vergeben und können von den
 | Sensor für den Durchschnitt des ersten Halbjahres | Numerischer Notendurchschnitt | Notenanzahl und Durchschnitte je Fach |
 | Sensor für den Durchschnitt des zweiten Halbjahres | Numerischer Notendurchschnitt | Notenanzahl und Durchschnitte je Fach |
 
-Nach der Einrichtung kann eine große Anzahl von Entitäten normal sein, da EduPage alle von der Schule angebotenen Fächer zurückgeben kann, auch solche, die der ausgewählte Schüler nicht belegt, sowie klassenähnliche Einträge. Öffne **Einstellungen → Geräte & Dienste → EduPage → Konfigurieren**, um die Fächer auszuwählen, für die Notensensoren erstellt werden sollen. Andere EduPage-Entitäten sind von dieser Auswahl nicht betroffen.
+Nach der Einrichtung kann eine große Anzahl von Entitäten normal sein, da EduPage alle von der Schule angebotenen Fächer zurückgeben kann, auch solche, die der ausgewählte Schüler nicht belegt, sowie klassenähnliche Einträge. Öffne **Einstellungen → Geräte & Dienste → EduPage → Konfigurieren**, um Optionen zu ändern. Der Dialog bietet **Allgemeine Einstellungen** für den Stundenplan-Horizont (`timetable_days`, 1-28 Tage, Standard 14) und den Mensaabruf (`fetch_canteen`, standardmäßig aktiv) sowie **Fächerauswahl** für die Fächer, für die Notensensoren erstellt werden sollen. Änderungen an den allgemeinen Einstellungen lassen die Fächerauswahl unverändert, und andere EduPage-Entitäten sind von beiden Einstellungen nicht betroffen. Ist der Mensaabruf deaktiviert, werden alle Mensa-Anfragen übersprungen; der Mensakalender bleibt vorhanden, aber leer.
 
-Bestehende Installationen stellen weiterhin alle zurückgegebenen Fächer bereit, bis ausdrücklich eine Auswahl gespeichert wurde. Wird kein Fach ausgewählt, werden alle fachbezogenen Notensensoren deaktiviert.
+Die **Fächerauswahl** zeigt die Fächer, die beim Öffnen des Dialogs verfügbar waren, und hält diese Liste während des geöffneten Dialogs fest, sodass eine Aktualisierung im Hintergrund keine gespeicherte Auswahl verlieren kann. Zuvor ausgewählte Fächer, die gerade fehlen, bleiben gespeichert, und Abwahlen gelten für die angebotenen Fächer. Bestehende Installationen stellen weiterhin alle zurückgegebenen Fächer bereit, bis ausdrücklich eine Auswahl gespeichert wurde; das Speichern der vorausgewählten Standardauswahl erhält dieses dynamische Verhalten. Wird kein Fach ausgewählt, werden alle fachbezogenen Notensensoren deaktiviert.
 
-Derselbe Dialog steuert außerdem den Stundenplan-Horizont (`timetable_days`, 1-28 Tage, Standard 14) und ob Mensa-Speisepläne abgerufen werden (`fetch_canteen`, standardmäßig aktiv). Ist der Mensaabruf deaktiviert, werden alle Mensa-Anfragen übersprungen; der Mensakalender bleibt vorhanden, aber leer.
+Bietet EduPage gar keine Fächer an, zeigt der Fächerauswahl-Dialog ein Kontrollkästchen, um ausdrücklich keine Fachsensoren anzulegen. Bleibt es unmarkiert, gilt weiterhin das dynamische Verhalten.
 
 ### Entitätsnamen
 

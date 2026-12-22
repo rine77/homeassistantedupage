@@ -67,11 +67,29 @@
     "step": {
       "init": {
         "title": "Možnosti EduPage",
-        "description": "Vyberte předměty, pro které se mají vytvořit senzory známek, počet dní rozvrhu k načtení a zda se má načítat jídelníček. Ostatní senzory EduPage tím nebudou ovlivněny.",
+        "description": "Vyberte, které nastavení chcete změnit. Ostatní senzory EduPage tím nebudou ovlivněny.",
+        "menu_options": {
+          "general": "Obecná nastavení",
+          "subjects": "Výběr předmětů"
+        }
+      },
+      "general": {
+        "title": "Obecná nastavení",
+        "description": "Nastavte, kolik dní rozvrhu se má načítat a zda se má načítat jídelníček.",
         "data": {
-          "subject_ids": "Předměty",
           "timetable_days": "Dny rozvrhu dopředu",
           "fetch_canteen": "Načítat jídelníček"
+        }
+      },
+      "subjects": {
+        "title": "Výběr předmětů",
+        "description": "Vyberte předměty, pro které se mají vytvořit senzory známek. Ostatní senzory EduPage tím nebudou ovlivněny.",
+        "data": {
+          "subject_ids": "Předměty",
+          "no_subject_sensors": "Nevytvářet senzory předmětů"
+        },
+        "data_description": {
+          "no_subject_sensors": "Z EduPage momentálně nejsou dostupné žádné předměty. Zapnutím této možnosti výslovně zabráníte vytvoření senzorů známek pro předměty; jinak se budoucí předměty zahrnou automaticky."
         }
       }
     }

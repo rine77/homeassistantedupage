@@ -67,11 +67,29 @@
     "step": {
       "init": {
         "title": "Opcje EduPage",
-        "description": "Wybierz przedmioty, dla których mają zostać utworzone sensory ocen, liczbę dni planu lekcji do pobrania oraz czy pobierać menu stołówki. Nie wpłynie to na pozostałe sensory EduPage.",
+        "description": "Wybierz, które ustawienia chcesz zmienić. Pozostałe sensory EduPage nie zostaną tym objęte.",
+        "menu_options": {
+          "general": "Ustawienia ogólne",
+          "subjects": "Wybór przedmiotów"
+        }
+      },
+      "general": {
+        "title": "Ustawienia ogólne",
+        "description": "Ustaw liczbę dni planu lekcji do pobrania oraz to, czy pobierać menu stołówki.",
         "data": {
-          "subject_ids": "Przedmioty",
           "timetable_days": "Dni planu lekcji do przodu",
           "fetch_canteen": "Pobieraj menu stołówki"
+        }
+      },
+      "subjects": {
+        "title": "Wybór przedmiotów",
+        "description": "Wybierz przedmioty, dla których mają zostać utworzone sensory ocen. Pozostałe sensory EduPage nie zostaną tym objęte.",
+        "data": {
+          "subject_ids": "Przedmioty",
+          "no_subject_sensors": "Nie twórz sensorów przedmiotów"
+        },
+        "data_description": {
+          "no_subject_sensors": "EduPage nie udostępnia obecnie żadnych przedmiotów. Włącz tę opcję, aby wyraźnie nie tworzyć sensorów ocen dla przedmiotów; w przeciwnym razie przyszłe przedmioty zostaną uwzględnione automatycznie."
         }
       }
     }

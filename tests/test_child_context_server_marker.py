@@ -397,7 +397,7 @@ async def test_ha_entry_load_and_refresh_publish_only_confirmed_data(hass, monke
         None,
     )
 
-    async def fake_collect(edupage, student, student_name):
+    async def fake_collect(edupage, student, student_name, **kwargs):
         return {"student": {"id": student.person_id, "name": student_name}}
 
     monkeypatch.setattr(integration, "_collect_data", fake_collect)

@@ -65,10 +65,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Select subjects",
-        "description": "Select the subjects for which grade sensors should be created. Other EduPage sensors are not affected.",
+        "title": "EduPage options",
+        "description": "Select the subjects for which grade sensors should be created, the number of timetable days to fetch, and whether canteen menus should be fetched. Other EduPage sensors are not affected.",
         "data": {
-          "subject_ids": "Subjects"
+          "subject_ids": "Subjects",
+          "timetable_days": "Timetable days ahead",
+          "fetch_canteen": "Fetch canteen menus"
         }
       }
     }

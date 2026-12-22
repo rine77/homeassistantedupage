@@ -66,10 +66,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Wybór przedmiotów",
-        "description": "Wybierz przedmioty, dla których mają zostać utworzone sensory ocen. Nie wpłynie to na pozostałe sensory EduPage.",
+        "title": "Opcje EduPage",
+        "description": "Wybierz przedmioty, dla których mają zostać utworzone sensory ocen, liczbę dni planu lekcji do pobrania oraz czy pobierać menu stołówki. Nie wpłynie to na pozostałe sensory EduPage.",
         "data": {
-          "subject_ids": "Przedmioty"
+          "subject_ids": "Przedmioty",
+          "timetable_days": "Dni planu lekcji do przodu",
+          "fetch_canteen": "Pobieraj menu stołówki"
         }
       }
     }

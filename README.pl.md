@@ -1,8 +1,8 @@
 <!--
 Translation: pl
 Source: README.md
-Source commit: 35a8f19
-Source blob: f33f3518adfc7f5188f86431393bebbeeaa7b5a0
+Source commit: b644bbb
+Source blob: d94201f7ef9990e70a7a7ff89deb93df03b6b913
 -->
 
 <p align="center">
@@ -194,6 +194,8 @@ Duża liczba encji po konfiguracji może być zjawiskiem normalnym, ponieważ Ed
 
 Istniejące instalacje nadal udostępniają wszystkie zwrócone przedmioty, dopóki wybór nie zostanie jawnie zapisany. Niewybranie żadnego przedmiotu wyłącza wszystkie sensory ocen dla poszczególnych przedmiotów.
 
+Ten sam dialog steruje także zakresem planu lekcji (`timetable_days`, 1-28 dni, domyślnie 14) oraz tym, czy pobierać menu stołówki (`fetch_canteen`, domyślnie włączone). Wyłączenie pobierania stołówki pomija wszystkie żądania dotyczące stołówki; kalendarz stołówki pozostaje dostępny, ale pusty.
+
 ### Nazwy encji
 
 Domyślne nazwy encji wykorzystują inicjały ucznia, aby pozostały krótkie przy konfiguracji wielu uczniów. Na przykład encje ucznia `Max Example` mają nazwy `[ME] Mathematics`, `[ME] Homework` i `[ME] Timetable`.
@@ -239,7 +241,7 @@ Więcej informacji zawiera [dokumentacja kalendarza Home Assistant](https://www.
 
 ### Kalendarz stołówki
 
-Kalendarz stołówki jest tworzony nawet wtedy, gdy aktualnie nie ma dostępnego jadłospisu. Jeśli szkoła obsługuje tę funkcję, zawiera zdarzenia dotyczące drugich śniadań, obiadów i podwieczorków na najbliższe 14 dni.
+Kalendarz stołówki jest tworzony nawet wtedy, gdy aktualnie nie ma dostępnego jadłospisu. Jeśli szkoła obsługuje tę funkcję i pobieranie stołówki jest włączone, zawiera zdarzenia dotyczące drugich śniadań, obiadów i podwieczorków na najbliższe 14 dni.
 
 Brak jadłospisu lub pusty jadłospis skutkuje więc pustym kalendarzem, a nie pominięciem encji. Nie każda szkoła korzysta z funkcji stołówki EduPage.
 
@@ -554,7 +556,7 @@ Nieznany `entry_id` jest odrzucany. Zapobiega to przypadkowemu wykonaniu akcji d
 
 ## Częstotliwość aktualizacji
 
-Dane EduPage są pobierane z chmury mniej więcej co 30 minut. Dane planu lekcji i stołówki są pobierane na najbliższe 14 dni. Zmiany nie muszą więc być widoczne natychmiast.
+Dane EduPage są pobierane z chmury mniej więcej co 30 minut. Dane planu lekcji są pobierane dla skonfigurowanego zakresu (domyślnie 14 dni). Dane stołówki są pobierane na najbliższe 14 dni, gdy pobieranie stołówki jest włączone. Zmiany nie muszą więc być widoczne natychmiast.
 
 ### Tymczasowe awarie i nieaktualne dane
 

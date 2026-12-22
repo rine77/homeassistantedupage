@@ -66,10 +66,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Výběr předmětů",
-        "description": "Vyberte předměty, pro které se mají vytvořit senzory známek. Ostatní senzory EduPage tím nebudou ovlivněny.",
+        "title": "Možnosti EduPage",
+        "description": "Vyberte předměty, pro které se mají vytvořit senzory známek, počet dní rozvrhu k načtení a zda se má načítat jídelníček. Ostatní senzory EduPage tím nebudou ovlivněny.",
         "data": {
-          "subject_ids": "Předměty"
+          "subject_ids": "Předměty",
+          "timetable_days": "Dny rozvrhu dopředu",
+          "fetch_canteen": "Načítat jídelníček"
         }
       }
     }

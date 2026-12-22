@@ -65,10 +65,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Fächer auswählen",
-        "description": "Wählen Sie die Fächer aus, für die Notensensoren erstellt werden sollen. Andere EduPage-Sensoren sind davon nicht betroffen.",
+        "title": "EduPage-Optionen",
+        "description": "Wählen Sie die Fächer aus, für die Notensensoren erstellt werden sollen, wie viele Tage des Stundenplans abgerufen werden und ob Mensa-Speisepläne abgerufen werden sollen. Andere EduPage-Sensoren sind davon nicht betroffen.",
         "data": {
-          "subject_ids": "Fächer"
+          "subject_ids": "Fächer",
+          "timetable_days": "Stundenplan-Tage im Voraus",
+          "fetch_canteen": "Mensa-Speisepläne abrufen"
         }
       }
     }

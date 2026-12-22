@@ -1,8 +1,8 @@
 <!--
 Translation: de
 Source: README.md
-Source commit: 35a8f19
-Source blob: f33f3518adfc7f5188f86431393bebbeeaa7b5a0
+Source commit: b644bbb
+Source blob: d94201f7ef9990e70a7a7ff89deb93df03b6b913
 -->
 
 <p align="center">
@@ -194,6 +194,8 @@ Nach der Einrichtung kann eine große Anzahl von Entitäten normal sein, da EduP
 
 Bestehende Installationen stellen weiterhin alle zurückgegebenen Fächer bereit, bis ausdrücklich eine Auswahl gespeichert wurde. Wird kein Fach ausgewählt, werden alle fachbezogenen Notensensoren deaktiviert.
 
+Derselbe Dialog steuert außerdem den Stundenplan-Horizont (`timetable_days`, 1-28 Tage, Standard 14) und ob Mensa-Speisepläne abgerufen werden (`fetch_canteen`, standardmäßig aktiv). Ist der Mensaabruf deaktiviert, werden alle Mensa-Anfragen übersprungen; der Mensakalender bleibt vorhanden, aber leer.
+
 ### Entitätsnamen
 
 Die Standardnamen der Entitäten verwenden die Initialen des Schülers, damit sie auch bei mehreren konfigurierten Schülern kompakt bleiben. Beispielsweise heißen die Entitäten für `Max Example` dann `[ME] Mathematics`, `[ME] Homework` und `[ME] Timetable`.
@@ -239,7 +241,7 @@ Weitere Informationen findest du in der [Kalenderdokumentation von Home Assistan
 
 ### Mensakalender
 
-Der Mensakalender wird auch dann erstellt, wenn derzeit kein Speiseplan verfügbar ist. Sofern die Schule dies unterstützt, enthält er Zwischenmahlzeiten, Mittagessen und Nachmittagsimbisse für die nächsten 14 Tage.
+Der Mensakalender wird auch dann erstellt, wenn derzeit kein Speiseplan verfügbar ist. Sofern die Schule dies unterstützt und der Mensaabruf aktiviert ist, enthält er Zwischenmahlzeiten, Mittagessen und Nachmittagsimbisse für die nächsten 14 Tage.
 
 Ein fehlender oder leerer Speiseplan führt daher zu einem leeren Kalender und nicht dazu, dass die Entität weggelassen wird. Nicht jede Schule nutzt die Mensafunktion von EduPage.
 
@@ -554,7 +556,7 @@ Eine unbekannte `entry_id` wird abgelehnt. Dadurch wird verhindert, dass eine Ma
 
 ## Aktualisierungsintervall
 
-EduPage-Daten werden ungefähr alle 30 Minuten aus der Cloud abgerufen. Stundenplan- und Mensadaten werden für die nächsten 14 Tage angefordert. Änderungen sind daher nicht unbedingt sofort sichtbar.
+EduPage-Daten werden ungefähr alle 30 Minuten aus der Cloud abgerufen. Stundenplandaten werden für den konfigurierten Horizont angefordert (standardmäßig 14 Tage). Mensadaten werden für die nächsten 14 Tage angefordert, wenn der Mensaabruf aktiviert ist. Änderungen sind daher nicht unbedingt sofort sichtbar.
 
 ### Vorübergehende Ausfälle und veraltete Daten
 

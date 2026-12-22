@@ -1,8 +1,8 @@
 <!--
 Translation: sk
 Source: README.md
-Source commit: 35a8f19
-Source blob: f33f3518adfc7f5188f86431393bebbeeaa7b5a0
+Source commit: b644bbb
+Source blob: d94201f7ef9990e70a7a7ff89deb93df03b6b913
 -->
 
 <p align="center">
@@ -194,6 +194,8 @@ Veľký počet entít po nastavení môže byť normálny, pretože EduPage mô�
 
 Existujúce inštalácie naďalej sprístupňujú všetky vrátené predmety, kým nie je výber výslovne uložený. Ak nevyberiete žiadny predmet, deaktivujú sa všetky senzory známok jednotlivých predmetov.
 
+Rovnaký dialóg riadi aj horizont rozvrhu (`timetable_days`, 1-28 dní, predvolene 14) a to, či sa majú načítavať jedálne lístky (`fetch_canteen`, predvolene zapnuté). Vypnutie načítavania jedálne preskočí všetky požiadavky na jedáleň; kalendár jedálne zostane dostupný, ale prázdny.
+
 ### Názvy entít
 
 Predvolené názvy entít používajú iniciály žiaka, aby zostali krátke aj pri konfigurácii viacerých žiakov. Napríklad entity pre `Max Example` majú názvy `[ME] Mathematics`, `[ME] Homework` a `[ME] Timetable`.
@@ -239,7 +241,7 @@ Podrobnosti nájdete v [dokumentácii kalendára Home Assistant](https://www.hom
 
 ### Kalendár jedálne
 
-Kalendár jedálne sa vytvára aj vtedy, keď momentálne nie je dostupný jedálny lístok. Ak to škola podporuje, obsahuje udalosti pre desiatu, obed a olovrant na najbližších 14 dní.
+Kalendár jedálne sa vytvára aj vtedy, keď momentálne nie je dostupný jedálny lístok. Ak to škola podporuje a načítavanie jedálne je zapnuté, obsahuje udalosti pre desiatu, obed a olovrant na najbližších 14 dní.
 
 Chýbajúci alebo prázdny jedálny lístok teda znamená prázdny kalendár, nie vynechanie entity. Nie každá škola používa funkciu jedálne v EduPage.
 
@@ -554,7 +556,7 @@ Neznámy `entry_id` sa zamietne. Zabraňuje to náhodnému vykonaniu akcie týka
 
 ## Interval aktualizácie
 
-Údaje EduPage sa načítavajú z cloudu približne každých 30 minút. Údaje rozvrhu a jedálne sa vyžadujú na nasledujúcich 14 dní. Zmeny preto nemusia byť viditeľné okamžite.
+Údaje EduPage sa načítavajú z cloudu približne každých 30 minút. Údaje rozvrhu sa načítavajú pre nastavený horizont (predvolene 14 dní). Údaje jedálne sa načítavajú na nasledujúcich 14 dní, keď je načítavanie jedálne zapnuté. Zmeny preto nemusia byť viditeľné okamžite.
 
 ### Dočasné výpadky a neaktuálne údaje
 

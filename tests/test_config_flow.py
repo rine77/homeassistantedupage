@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from custom_components.homeassistantedupage import _async_update_listener
 
 import pytest
+import voluptuous as vol
 
 from inspect import signature
 from homeassistant import config_entries, data_entry_flow
@@ -16,11 +17,13 @@ from homeassistant.core import HomeAssistant
 from edupage_api.exceptions import NotParentException
 
 from custom_components.homeassistantedupage.const import (
+    CONF_FETCH_CANTEEN,
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
     CONF_STUDENT_NAME,
     CONF_SUBDOMAIN,
     CONF_SUBJECT_IDS,
+    CONF_TIMETABLE_DAYS,
     DOMAIN,
 )
 
@@ -274,7 +277,11 @@ async def test_options_flow_stores_selected_subjects(
     )
 
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {CONF_SUBJECT_IDS: ["2"]}
+    assert config_entry.options == {
+        CONF_SUBJECT_IDS: ["2"],
+        CONF_TIMETABLE_DAYS: 14,
+        CONF_FETCH_CANTEEN: True,
+    }
 
 
 async def test_options_flow_allows_empty_selection(
@@ -296,7 +303,80 @@ async def test_options_flow_allows_empty_selection(
     )
 
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {CONF_SUBJECT_IDS: []}
+    assert config_entry.options == {
+        CONF_SUBJECT_IDS: [],
+        CONF_TIMETABLE_DAYS: 14,
+        CONF_FETCH_CANTEEN: True,
+    }
+
+async def test_options_flow_defaults_timetable_days_and_canteen(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """Existing entries keep 14 timetable days and canteen fetching."""
+    coordinator = MagicMock()
+    coordinator.data = {"subjects": []}
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+
+    validated = result["data_schema"]({})
+    assert validated[CONF_TIMETABLE_DAYS] == 14
+    assert validated[CONF_FETCH_CANTEEN] is True
+
+
+async def test_options_flow_stores_timetable_days_and_canteen(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """Timetable horizon and canteen fetching are stored in options."""
+    coordinator = MagicMock()
+    coordinator.data = {"subjects": []}
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_SUBJECT_IDS: [],
+            CONF_TIMETABLE_DAYS: 21,
+            CONF_FETCH_CANTEEN: False,
+        },
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        CONF_SUBJECT_IDS: [],
+        CONF_TIMETABLE_DAYS: 21,
+        CONF_FETCH_CANTEEN: False,
+    }
+
+
+async def test_options_flow_validates_timetable_days_range(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """The timetable horizon must stay between 1 and 28 days."""
+    coordinator = MagicMock()
+    coordinator.data = {"subjects": []}
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    schema = result["data_schema"]
+
+    with pytest.raises(vol.Invalid):
+        schema({CONF_TIMETABLE_DAYS: 0})
+    with pytest.raises(vol.Invalid):
+        schema({CONF_TIMETABLE_DAYS: 29})
+    assert schema({CONF_TIMETABLE_DAYS: 1})[CONF_TIMETABLE_DAYS] == 1
+    assert schema({CONF_TIMETABLE_DAYS: 28})[CONF_TIMETABLE_DAYS] == 28
+
 
 def _mark_entry_loaded(hass, entry):
     """The listener only acts on an entry that is fully set up."""

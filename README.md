@@ -196,6 +196,8 @@ Seeing many entities after setup can be expected because EduPage may return ever
 
 Existing installations continue to expose all returned subjects until a selection is explicitly saved. Selecting no subjects disables all per-subject grade sensors.
 
+The same dialog also controls the timetable horizon (`timetable_days`, 1-28 days, default 14) and whether canteen menus are fetched (`fetch_canteen`, default on). Turning canteen fetching off skips all canteen requests; the canteen calendar stays present but stays empty.
+
 ### Entity names
 
 Default entity names use the student's initials to remain compact when several
@@ -245,7 +247,7 @@ See the [Home Assistant calendar documentation](https://www.home-assistant.io/in
 
 ### Canteen calendar
 
-The canteen calendar is created even when no menu is currently available. If supported by the school, it contains snack, lunch, and afternoon-snack events for the next 14 days.
+The canteen calendar is created even when no menu is currently available. If supported by the school and canteen fetching is enabled, it contains snack, lunch, and afternoon-snack events for the next 14 days.
 
 A missing or empty menu therefore results in an empty calendar rather than the entity being omitted. Not every school uses the EduPage canteen feature.
 
@@ -624,7 +626,7 @@ An unknown `entry_id` is rejected. This prevents a meal or message action from a
 
 ## Update interval
 
-EduPage data is fetched from the cloud approximately every 30 minutes. Timetable and canteen data are requested for the next 14 days. Changes are therefore not necessarily visible immediately.
+EduPage data is fetched from the cloud approximately every 30 minutes. Timetable data is requested for the configured horizon (14 days by default). Canteen data is requested for the next 14 days when canteen fetching is enabled. Changes are therefore not necessarily visible immediately.
 
 ### Temporary outages and stale data
 

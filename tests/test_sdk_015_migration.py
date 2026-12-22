@@ -483,7 +483,7 @@ async def test_cancelled_refresh_keeps_shared_session_locked_until_worker_finish
     loop = asyncio.get_running_loop()
     collect_calls = 0
 
-    async def fake_collect_data(edupage, student, student_name):
+    async def fake_collect_data(edupage, student, student_name, **kwargs):
         nonlocal collect_calls
         collect_calls += 1
         if collect_calls == 3:
@@ -820,7 +820,7 @@ async def test_refresh_recovers_after_a_cancelled_update(hass, monkeypatch):
     loop = asyncio.get_running_loop()
     collect_calls = 0
 
-    async def fake_collect_data(edupage, student, student_name):
+    async def fake_collect_data(edupage, student, student_name, **kwargs):
         nonlocal collect_calls
         collect_calls += 1
         if collect_calls == 2:

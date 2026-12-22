@@ -66,10 +66,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Seleccionar asignaturas",
-        "description": "Selecciona las asignaturas para las que se deben crear sensores de calificaciones. Los demás sensores de EduPage no se verán afectados.",
+        "title": "Opciones de EduPage",
+        "description": "Selecciona las asignaturas para las que se deben crear sensores de calificaciones, cuántos días de horario se deben obtener y si se deben obtener los menús de la cantina. Los demás sensores de EduPage no se verán afectados.",
         "data": {
-          "subject_ids": "Asignaturas"
+          "subject_ids": "Asignaturas",
+          "timetable_days": "Días de horario hacia adelante",
+          "fetch_canteen": "Cargar menús de la cantina"
         }
       }
     }

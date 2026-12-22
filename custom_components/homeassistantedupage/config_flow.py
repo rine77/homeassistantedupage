@@ -20,14 +20,20 @@ from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_FETCH_CANTEEN,
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
     CONF_STUDENT_NAME,
     CONF_SUBDOMAIN,
     CONF_SUBJECT_IDS,
+    CONF_TIMETABLE_DAYS,
     CONF_TWO_FACTOR_CODE,
+    DEFAULT_FETCH_CANTEEN,
+    DEFAULT_TIMETABLE_DAYS,
     DOMAIN,
     ISSUE_TRACKER,
+    MAX_TIMETABLE_DAYS,
+    MIN_TIMETABLE_DAYS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -568,6 +574,21 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
             for subject_id in selected_subject_ids
             if str(subject_id) in available_subject_ids
         ]
+        timetable_days = self.config_entry.options.get(
+            CONF_TIMETABLE_DAYS, DEFAULT_TIMETABLE_DAYS
+        )
+        try:
+            timetable_days = int(timetable_days)
+        except (TypeError, ValueError):
+            timetable_days = DEFAULT_TIMETABLE_DAYS
+        timetable_days = max(
+            MIN_TIMETABLE_DAYS, min(MAX_TIMETABLE_DAYS, timetable_days)
+        )
+        fetch_canteen = bool(
+            self.config_entry.options.get(
+                CONF_FETCH_CANTEEN, DEFAULT_FETCH_CANTEEN
+            )
+        )
 
         return self.async_show_form(
             step_id="init",
@@ -582,7 +603,21 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
                             multiple=True,
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
-                    )
+                    ),
+                    vol.Required(
+                        CONF_TIMETABLE_DAYS,
+                        default=timetable_days,
+                    ): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(
+                            min=MIN_TIMETABLE_DAYS,
+                            max=MAX_TIMETABLE_DAYS,
+                        ),
+                    ),
+                    vol.Required(
+                        CONF_FETCH_CANTEEN,
+                        default=fetch_canteen,
+                    ): bool,
                 }
             ),
         )

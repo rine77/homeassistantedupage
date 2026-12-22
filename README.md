@@ -116,8 +116,9 @@ release schedule.
 
 ## Installation
 
-Version 0.8.0 and later require Home Assistant 2023.11.0 or newer because the
-integration provides a native to-do entity.
+The current release requires Home Assistant 2025.1.4 or newer. Version 0.8.0
+and later already required Home Assistant 2023.11.0 because the integration
+provides a native to-do entity.
 
 ### HACS
 

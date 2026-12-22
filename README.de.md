@@ -1,8 +1,8 @@
 <!--
 Translation: de
 Source: README.md
-Source commit: 23923ff
-Source blob: cfd617ee03b03beb08c2c29b5490c06b06fedfeb
+Source commit: 8715662
+Source blob: daea4f1544f08c3459c305c5ecb43b896d869941
 -->
 
 <p align="center">
@@ -116,7 +116,7 @@ Die Roadmap beschreibt Entwicklungsprioritäten und keinen festen Veröffentlich
 
 ## Installation
 
-Version 0.8.0 und neuer benötigen Home Assistant 2023.11.0 oder neuer, da die Integration eine native To-do-Entität bereitstellt.
+Die aktuelle Version benötigt Home Assistant 2025.1.4 oder neuer. Version 0.8.0 und neuer setzten bereits Home Assistant 2023.11.0 voraus, da die Integration eine native To-do-Entität bereitstellt.
 
 ### HACS
 

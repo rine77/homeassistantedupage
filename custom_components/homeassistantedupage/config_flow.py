@@ -539,6 +539,9 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         """Configure subjects, timetable horizon and canteen fetching."""
+        if user_input is not None and hasattr(self, "_offered_subject_ids"):
+            return self._save_options(user_input)
+
         coordinator = self.hass.data.get(DOMAIN, {}).get(
             self.config_entry.entry_id
         )
@@ -569,34 +572,17 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
         )
         if existing_subject_list is None:
             selected_subject_ids = list(available_subject_ids)
-            preserved_subject_ids = []
         else:
             selected_subject_ids = [
                 subject_id
                 for subject_id in existing_subject_list
                 if subject_id in available_subject_ids
             ]
-            preserved_subject_ids = [
-                subject_id
-                for subject_id in existing_subject_list
-                if subject_id not in available_subject_ids
-            ]
+        self._offered_subject_ids = list(available_subject_ids)
+        self._existing_subject_ids = existing_subject_list
 
         if user_input is not None:
-            options = dict(user_input)
-            if subject_options:
-                chosen = [
-                    str(subject_id)
-                    for subject_id in options.get(CONF_SUBJECT_IDS, [])
-                ]
-                options[CONF_SUBJECT_IDS] = list(
-                    dict.fromkeys(
-                        [*chosen, *preserved_subject_ids]
-                    )
-                )
-            elif existing_subject_list is not None:
-                options[CONF_SUBJECT_IDS] = existing_subject_list
-            return self.async_create_entry(title="", data=options)
+            return self._save_options(user_input)
 
         timetable_days = self.config_entry.options.get(
             CONF_TIMETABLE_DAYS, DEFAULT_TIMETABLE_DAYS
@@ -651,3 +637,27 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(schema_fields),
         )
+
+    def _save_options(self, user_input):
+        """Save options using the subject offer frozen when the form opened."""
+        options = dict(user_input)
+        offered = self._offered_subject_ids
+        existing = self._existing_subject_ids
+        if offered:
+            chosen = [
+                str(subject_id)
+                for subject_id in options.get(CONF_SUBJECT_IDS, [])
+            ]
+            preserved = [
+                subject_id
+                for subject_id in existing or []
+                if subject_id not in offered
+            ]
+            options[CONF_SUBJECT_IDS] = list(
+                dict.fromkeys([*chosen, *preserved])
+            )
+        elif existing is not None:
+            options[CONF_SUBJECT_IDS] = list(existing)
+        else:
+            options.pop(CONF_SUBJECT_IDS, None)
+        return self.async_create_entry(title="", data=options)

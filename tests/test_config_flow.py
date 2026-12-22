@@ -467,6 +467,70 @@ async def test_options_flow_removes_explicitly_deselected_subject(
     assert config_entry.options[CONF_SUBJECT_IDS] == ["1"]
 
 
+async def test_options_flow_keeps_selection_when_subjects_appear_after_open(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A hidden field must not start overwriting data when subjects arrive."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    coordinator = MagicMock()
+    coordinator.data = {"subjects": []}
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    assert CONF_SUBJECT_IDS not in result["data_schema"]({})
+
+    coordinator.data = {
+        "subjects": [
+            SimpleNamespace(subject_id=1, name="Mathematics"),
+            SimpleNamespace(subject_id=2, name="English"),
+        ]
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_TIMETABLE_DAYS: 14, CONF_FETCH_CANTEEN: True},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1", "2"]
+
+
+async def test_options_flow_keeps_deselection_when_subject_source_empties(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A visible field keeps the submitted deselection if subjects vanish."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    coordinator = MagicMock()
+    coordinator.data = {
+        "subjects": [
+            SimpleNamespace(subject_id=1, name="Mathematics"),
+            SimpleNamespace(subject_id=2, name="English"),
+        ]
+    }
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    assert set(result["data_schema"]({})[CONF_SUBJECT_IDS]) == {"1", "2"}
+
+    coordinator.data = {"subjects": []}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1"]
+
+
 def _mark_entry_loaded(hass, entry):
     """The listener only acts on an entry that is fully set up."""
     from homeassistant.config_entries import ConfigEntryState

@@ -538,7 +538,7 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
     """Handle EduPage integration options."""
 
     async def async_step_init(self, user_input=None):
-        """Select subjects for which grade sensors are created."""
+        """Configure subjects, timetable horizon and canteen fetching."""
         coordinator = self.hass.data.get(DOMAIN, {}).get(
             self.config_entry.entry_id
         )
@@ -558,22 +558,46 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
                 key=lambda subject: subject.name.casefold(),
             )
         ]
-
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
         available_subject_ids = [
             option["value"] for option in subject_options
         ]
-        selected_subject_ids = self.config_entry.options.get(
-            CONF_SUBJECT_IDS,
-            available_subject_ids,
+        existing_subject_ids = self.config_entry.options.get(CONF_SUBJECT_IDS)
+        existing_subject_list = (
+            [str(subject_id) for subject_id in existing_subject_ids]
+            if existing_subject_ids is not None
+            else None
         )
-        selected_subject_ids = [
-            str(subject_id)
-            for subject_id in selected_subject_ids
-            if str(subject_id) in available_subject_ids
-        ]
+        if existing_subject_list is None:
+            selected_subject_ids = list(available_subject_ids)
+            preserved_subject_ids = []
+        else:
+            selected_subject_ids = [
+                subject_id
+                for subject_id in existing_subject_list
+                if subject_id in available_subject_ids
+            ]
+            preserved_subject_ids = [
+                subject_id
+                for subject_id in existing_subject_list
+                if subject_id not in available_subject_ids
+            ]
+
+        if user_input is not None:
+            options = dict(user_input)
+            if subject_options:
+                chosen = [
+                    str(subject_id)
+                    for subject_id in options.get(CONF_SUBJECT_IDS, [])
+                ]
+                options[CONF_SUBJECT_IDS] = list(
+                    dict.fromkeys(
+                        [*chosen, *preserved_subject_ids]
+                    )
+                )
+            elif existing_subject_list is not None:
+                options[CONF_SUBJECT_IDS] = existing_subject_list
+            return self.async_create_entry(title="", data=options)
+
         timetable_days = self.config_entry.options.get(
             CONF_TIMETABLE_DAYS, DEFAULT_TIMETABLE_DAYS
         )
@@ -590,34 +614,40 @@ class EdupageOptionsFlow(config_entries.OptionsFlow):
             )
         )
 
+        schema_fields = {}
+        if subject_options:
+            schema_fields[
+                vol.Required(
+                    CONF_SUBJECT_IDS,
+                    default=selected_subject_ids,
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=subject_options,
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        schema_fields[
+            vol.Required(
+                CONF_TIMETABLE_DAYS,
+                default=timetable_days,
+            )
+        ] = vol.All(
+            vol.Coerce(int),
+            vol.Range(
+                min=MIN_TIMETABLE_DAYS,
+                max=MAX_TIMETABLE_DAYS,
+            ),
+        )
+        schema_fields[
+            vol.Required(
+                CONF_FETCH_CANTEEN,
+                default=fetch_canteen,
+            )
+        ] = bool
+
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_SUBJECT_IDS,
-                        default=selected_subject_ids,
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=subject_options,
-                            multiple=True,
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Required(
-                        CONF_TIMETABLE_DAYS,
-                        default=timetable_days,
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(
-                            min=MIN_TIMETABLE_DAYS,
-                            max=MAX_TIMETABLE_DAYS,
-                        ),
-                    ),
-                    vol.Required(
-                        CONF_FETCH_CANTEEN,
-                        default=fetch_canteen,
-                    ): bool,
-                }
-            ),
+            data_schema=vol.Schema(schema_fields),
         )

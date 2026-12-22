@@ -342,7 +342,6 @@ async def test_options_flow_stores_timetable_days_and_canteen(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            CONF_SUBJECT_IDS: [],
             CONF_TIMETABLE_DAYS: 21,
             CONF_FETCH_CANTEEN: False,
         },
@@ -350,7 +349,6 @@ async def test_options_flow_stores_timetable_days_and_canteen(
 
     assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
     assert config_entry.options == {
-        CONF_SUBJECT_IDS: [],
         CONF_TIMETABLE_DAYS: 21,
         CONF_FETCH_CANTEEN: False,
     }
@@ -376,6 +374,97 @@ async def test_options_flow_validates_timetable_days_range(
         schema({CONF_TIMETABLE_DAYS: 29})
     assert schema({CONF_TIMETABLE_DAYS: 1})[CONF_TIMETABLE_DAYS] == 1
     assert schema({CONF_TIMETABLE_DAYS: 28})[CONF_TIMETABLE_DAYS] == 28
+
+
+async def test_options_flow_keeps_subject_selection_when_no_subjects_offered(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """An empty subject list must not erase a saved selection."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["2"]}
+    )
+    coordinator = MagicMock()
+    coordinator.data = {"subjects": []}
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    validated = result["data_schema"](
+        {CONF_TIMETABLE_DAYS: 21, CONF_FETCH_CANTEEN: False}
+    )
+    assert CONF_SUBJECT_IDS not in validated
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_TIMETABLE_DAYS: 21, CONF_FETCH_CANTEEN: False},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        CONF_SUBJECT_IDS: ["2"],
+        CONF_TIMETABLE_DAYS: 21,
+        CONF_FETCH_CANTEEN: False,
+    }
+
+
+async def test_options_flow_preserves_temporarily_missing_subject(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A subject absent from the current list keeps its saved selection."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    coordinator = MagicMock()
+    coordinator.data = {
+        "subjects": [SimpleNamespace(subject_id=1, name="Mathematics")]
+    }
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    validated = result["data_schema"]({})
+    assert set(validated[CONF_SUBJECT_IDS]) == {"1"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1", "2"]
+
+
+async def test_options_flow_removes_explicitly_deselected_subject(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """A currently offered subject can still be deselected explicitly."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SUBJECT_IDS: ["1", "2"]}
+    )
+    coordinator = MagicMock()
+    coordinator.data = {
+        "subjects": [
+            SimpleNamespace(subject_id=1, name="Mathematics"),
+            SimpleNamespace(subject_id=2, name="English"),
+        ]
+    }
+    hass.data[DOMAIN][config_entry.entry_id] = coordinator
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_SUBJECT_IDS: ["1"]},
+    )
+
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_SUBJECT_IDS] == ["1"]
 
 
 def _mark_entry_loaded(hass, entry):

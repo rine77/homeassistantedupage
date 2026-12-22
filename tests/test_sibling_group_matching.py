@@ -202,12 +202,25 @@ def test_missing_class_metadata_never_produces_no_match_for_a_group_label():
     )
 
 
-def test_year_wide_group_label_without_class_is_matched_by_group():
-    """'AES G-Niveau Klasse 6' carries no class token and matches by group."""
+def test_year_wide_group_label_without_class_needs_full_group_evidence():
+    """'AES G-Niveau Klasse 6' needs AES covered by own data."""
     recipient = "AES G-Niveau Klasse 6"
 
     assert (
         _status(recipient, classes=["6a"], groups=["G-Niveau"])
+        == EVENT_UNKNOWN
+    )
+    assert (
+        _status(recipient, classes=["6a"], groups=["AES G-Niveau"])
+        == EVENT_MATCH
+    )
+    assert (
+        _status(
+            recipient,
+            classes=["6a"],
+            groups=["G-Niveau"],
+            subjects=["AES"],
+        )
         == EVENT_MATCH
     )
     # "Klasse 6" is a year, not a class contradiction.
@@ -232,17 +245,26 @@ def test_qualified_labels_do_not_match_a_shorter_evidence_label():
     )
 
 
-def test_structural_qualifiers_still_allow_eva_group_matching():
-    """A class/year suffix is not a qualifying difference for own groups."""
-    assert (
-        _status("AES G-Niveau Klasse 6", groups=["G-Niveau"])
-        == EVENT_MATCH
-    )
+def test_structural_words_are_covered_but_foreign_tokens_are_not():
+    """Only structure, numbers or own subject/group tokens cover extras."""
     assert (
         _status("G-Niveau Klasse 6", groups=["G-Niveau"]) == EVENT_MATCH
     )
     assert (
         _status("6a - G-Niveau Klasse 6", groups=["G-Niveau"])
+        == EVENT_MATCH
+    )
+    for recipient in ("4b - Mathe Blau", "4b Mathe Blau"):
+        assert (
+            _status(recipient, classes=["4b"], groups=["Mathe"])
+            == EVENT_UNKNOWN
+        )
+        assert (
+            _status(recipient, classes=["4b"], groups=["Mathe Blau"])
+            == EVENT_MATCH
+        )
+    assert (
+        _status("4b - Mathe", classes=["4b"], groups=["Mathe"])
         == EVENT_MATCH
     )
 

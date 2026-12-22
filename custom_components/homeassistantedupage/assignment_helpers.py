@@ -45,18 +45,17 @@ _LABEL_HINTS = (
     "class",
 )
 
-# Extra tokens that qualify a group/subject label beyond a shorter evidence
-# label. ``Mathe`` must not match ``Mathe M-Niveau`` just because the subject
-# token is contained; extra structural words such as ``Klasse 6`` are fine.
-_QUALIFIER_HINTS = (
-    "niveau",
-    "level",
-    "kurs",
-    "profil",
-    "profi",
-    "zweig",
-    "schwerpunkt",
-)
+# Fixed structural words that can surround a group/subject label without
+# distinguishing it. Class references and pure numbers are handled alongside.
+_STRUCTURE_TOKENS = {
+    "klasse",
+    "class",
+    "jahrgang",
+    "grade",
+    "year",
+    "gruppe",
+    "group",
+}
 
 
 def event_recipient(event: Any) -> Any:
@@ -124,11 +123,15 @@ def _strip_class_references(
     return _CLASS_TOKEN_RE.sub(" ", text)
 
 
-def _evidence_tokens(values: Iterable[Any]) -> list[list[str]]:
-    """Return normalized token tuples for a list of evidence labels."""
+def _evidence_tokens(
+    values: Iterable[Any], normalized_classes: list[str]
+) -> list[list[str]]:
+    """Return normalized token tuples for class-stripped evidence labels."""
     result: list[list[str]] = []
     for value in values or ():
-        tokens = _normalize_tokens(value)
+        tokens = _normalize_tokens(
+            _strip_class_references(value, normalized_classes)
+        )
         if tokens:
             result.append(tokens)
     return result
@@ -154,32 +157,52 @@ def _extra_tokens(longer: list[str], shorter: list[str]) -> list[str]:
     return []
 
 
-def _has_qualifier_token(tokens: list[str]) -> bool:
-    """Return whether any token qualifies a label (e.g. ``M-Niveau``)."""
-    return any(
-        hint in token for token in tokens for hint in _QUALIFIER_HINTS
-    )
+def _extras_covered(
+    tokens: list[str],
+    *,
+    own_tokens: set[str],
+    allow_own_tokens: bool,
+) -> bool:
+    """Return whether extra tokens are structural, numeric or own evidence."""
+    for token in tokens:
+        if token in _STRUCTURE_TOKENS or token.isdigit():
+            continue
+        if allow_own_tokens and token in own_tokens:
+            continue
+        return False
+    return True
 
 
 def _matches_evidence(
-    part_tokens: list[str], evidence: list[list[str]]
+    part_tokens: list[str],
+    evidence: list[list[str]],
+    own_tokens: set[str],
 ) -> bool:
     """Return whether a label part is backed by one of the student's labels.
 
-    Containment tolerates structural additions such as a class prefix or
-    ``Klasse 6``. A shorter evidence label must not swallow a longer label
-    that adds a qualifying token such as ``M-Niveau``.
+    Class references are removed from both sides before comparison. A label
+    part matches when its token sequence equals the evidence, or when the
+    extra tokens of the longer side are covered by structure words, numbers
+    or (on the recipient side) by the student's own subjects/groups. The
+    evidence side does not get own-token coverage, so a shorter recipient
+    label cannot claim a longer own label merely by being contained in it.
     """
     if not part_tokens:
         return False
     for evidence_tokens in evidence:
+        if part_tokens == evidence_tokens:
+            return True
         if _contains_token_sequence(evidence_tokens, part_tokens):
             extra = _extra_tokens(part_tokens, evidence_tokens)
-            if not _has_qualifier_token(extra):
+            if _extras_covered(
+                extra, own_tokens=own_tokens, allow_own_tokens=True
+            ):
                 return True
         elif _contains_token_sequence(part_tokens, evidence_tokens):
             extra = _extra_tokens(evidence_tokens, part_tokens)
-            if not _has_qualifier_token(extra):
+            if _extras_covered(
+                extra, own_tokens=own_tokens, allow_own_tokens=False
+            ):
                 return True
     return False
 
@@ -218,7 +241,7 @@ def _split_label(
             group_parts = left.split(" - ")[1:]
     elif " - " in raw:
         group_parts = raw.split(" - ")[1:]
-    elif not recipient_class_tokens and _label_like(
+    elif recipient_class_tokens or _label_like(
         raw, normalized_recipient, recipient_class_tokens
     ):
         group_parts = [raw]
@@ -295,8 +318,17 @@ def event_match_details(
         # are unknown; do not guess from a possibly unrelated group.
         return EVENT_UNKNOWN, "class_unverified"
 
-    group_evidence = _evidence_tokens(student_group_names)
-    subject_evidence = _evidence_tokens(student_subject_names)
+    group_evidence = _evidence_tokens(
+        student_group_names, normalized_classes
+    )
+    subject_evidence = _evidence_tokens(
+        student_subject_names, normalized_classes
+    )
+    own_tokens = {
+        token
+        for tokens in group_evidence + subject_evidence
+        for token in tokens
+    }
 
     group_parts, subject_part = _split_label(
         recipient_name, normalized_recipient, recipient_class_tokens
@@ -313,17 +345,19 @@ def event_match_details(
 
     if group_tokens:
         if all(
-            _matches_evidence(tokens, group_evidence)
+            _matches_evidence(tokens, group_evidence, own_tokens)
             for tokens in group_tokens
         ):
             return EVENT_MATCH, "group_matched"
         return EVENT_UNKNOWN, "group_unverified"
 
     if subject_part is not None:
-        subject_tokens = _normalize_tokens(subject_part)
+        subject_tokens = _normalize_tokens(
+            _strip_class_references(subject_part, normalized_classes)
+        )
         if subject_tokens and (
-            _matches_evidence(subject_tokens, subject_evidence)
-            or _matches_evidence(subject_tokens, group_evidence)
+            _matches_evidence(subject_tokens, subject_evidence, own_tokens)
+            or _matches_evidence(subject_tokens, group_evidence, own_tokens)
         ):
             return EVENT_MATCH, "subject_matched"
         return EVENT_UNKNOWN, "subject_unverified"

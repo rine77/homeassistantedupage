@@ -34,7 +34,12 @@ def coordinator(hass: HomeAssistant):
         config_entry=None,
     )
     coord.data = {
-        "student": {"id": 1, "name": "Max Example", "class_names": ["4b"]},
+        "student": {
+            "id": 1,
+            "name": "Max Example",
+            "class_names": ["4b"],
+            "subject_names": ["Maths"],
+        },
         "grades": [],
         "notifications": [],
         "subjects": [SimpleNamespace(subject_id=1, name="Maths")],

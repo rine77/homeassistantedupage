@@ -61,6 +61,8 @@ def coordinator(hass: HomeAssistant):
             "id": STUDENT_ID,
             "name": STUDENT_NAME,
             "class_names": ["4b"],
+            "group_names": ["G-Niveau"],
+            "subject_names": ["Maths"],
         },
         "subjects": [SimpleNamespace(subject_id=1, name="Maths")],
         "grades": [],
@@ -145,6 +147,33 @@ async def test_homework_for_sibling_never_reaches_the_bus(
 
     assert bus == []
     assert hass.states.get(entity_id).attributes.get("event_type") is None
+
+
+@pytest.mark.parametrize(
+    "recipient,expected",
+    [
+        ("4b - G-Niveau · Maths G-Niveau", True),
+        ("4b - M-Niveau · Maths M-Niveau", False),
+        ("4b · Maths", True),
+        ("4b · Biologie", False),
+    ],
+    ids=["own-group", "sibling-group", "class-subject", "unknown-subject"],
+)
+async def test_same_class_sibling_groups_use_own_evidence(
+    hass: HomeAssistant, coordinator, recipient, expected
+):
+    """Same-class group labels reach only the child whose own group matches."""
+    entity_id, _device_id, bus = await _setup_events(hass, coordinator)
+
+    _publish(coordinator, [homework(104, recipient, "Group task")])
+    await hass.async_block_till_done()
+
+    payloads = [event.data for event in bus]
+    assert (len(payloads) == 1) is expected
+    if expected:
+        assert payloads[0]["text"] == "Group task"
+    else:
+        assert hass.states.get(entity_id).attributes.get("event_type") is None
 
 
 async def test_deferred_homework_is_delivered_exactly_once_when_class_arrives(

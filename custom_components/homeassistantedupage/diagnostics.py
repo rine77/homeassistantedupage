@@ -14,7 +14,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
-from .assignment_helpers import event_matches_student
+from .assignment_helpers import (
+    EVENT_UNKNOWN,
+    event_match_details,
+    event_matches_student,
+)
 from .const import (
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
@@ -158,12 +162,35 @@ def _assignment_summary(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str,
     student_id = student.get("id")
     student_name = student.get("name")
     class_names = student.get("class_names") or []
+    group_names = student.get("group_names") or []
+    subject_names = student.get("subject_names") or []
 
     matching = [
         item
         for item in notifications
-        if event_matches_student(item, student_id, student_name, class_names)
+        if event_matches_student(
+            item,
+            student_id,
+            student_name,
+            class_names,
+            student_group_names=group_names,
+            student_subject_names=subject_names,
+        )
     ]
+    unverified_group_recipients = sum(
+        status == EVENT_UNKNOWN and reason == "group_unverified"
+        for status, reason in (
+            event_match_details(
+                item,
+                student_id,
+                student_name,
+                class_names,
+                student_group_names=group_names,
+                student_subject_names=subject_names,
+            )
+            for item in notifications
+        )
+    )
     missing_recipient = sum(
         getattr(item, "recipient", None) in (None, "", "*")
         for item in notifications
@@ -179,9 +206,12 @@ def _assignment_summary(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str,
         "student_available": bool(student),
         "class_id_available": student.get("class_id") is not None,
         "class_name_count": _safe_len(class_names),
+        "group_label_count": _safe_len(group_names),
+        "subject_label_count": _safe_len(subject_names),
         "notifications_total": _safe_len(notifications),
         "notifications_matching_student": _safe_len(matching),
         "notifications_without_recipient_information": missing_recipient,
+        "unverified_group_recipients": unverified_group_recipients,
     }
     assignment_summary = {
         "homework_total": _safe_len(homework),

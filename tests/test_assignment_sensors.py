@@ -119,6 +119,18 @@ def test_assignment_sensors_exclude_sibling_notifications(coordinator):
     assert exams.state == 1
 
 
+def test_teaching_group_evidence_is_read_fresh(coordinator):
+    """Evidence arriving after setup is used by assignment sensors."""
+    sensor = EduPageOpenHomeworkSensor(coordinator, 1, "Max Example")
+    coordinator.data["student"]["group_names"] = ["G-Niveau"]
+    coordinator.data["student"]["subject_names"] = ["Mathe"]
+    coordinator.data["notifications"] = [
+        _notification(20, recipient="4b - G-Niveau · Mathe G-Niveau")
+    ]
+
+    assert sensor.state == 1
+
+
 def test_overdue_homework_excludes_today_and_completed(coordinator):
     """Only incomplete homework before today is overdue."""
     coordinator.data["notifications"] = [

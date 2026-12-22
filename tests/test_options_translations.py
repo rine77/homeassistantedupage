@@ -38,3 +38,35 @@ def test_options_dialog_translations_cover_menu_and_steps(path):
     assert "no_subject_sensors" in steps["subjects"].get(
         "data_description", {}
     )
+
+@pytest.mark.parametrize(
+    ("language", "general_label", "subjects_label"),
+    [
+        ("en", "General settings", "Subject selection"),
+        ("de", "Allgemeine Einstellungen", "Fächerauswahl"),
+    ],
+)
+async def test_options_menu_labels_resolve_through_home_assistant(
+        hass, language, general_label, subjects_label
+):
+    """HA serves the labels under the key the options menu frontend requests."""
+    from homeassistant.helpers.translation import async_get_translations
+
+    translations = await async_get_translations(
+        hass, language, "options", integrations=["homeassistantedupage"]
+    )
+
+    if not any(
+        key.startswith("component.homeassistantedupage.")
+        for key in translations
+    ):
+        pytest.skip(
+            "this HA test harness does not expose custom integration "
+            "translations"
+        )
+
+    prefix = (
+        "component.homeassistantedupage.options.step.init.menu_options"
+    )
+    assert translations[f"{prefix}.general"] == general_label
+    assert translations[f"{prefix}.subjects"] == subjects_label

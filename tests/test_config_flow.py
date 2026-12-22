@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from types import SimpleNamespace
 from custom_components.homeassistantedupage import _async_update_listener
 from custom_components.homeassistantedupage import const as edupage_const
+from custom_components.homeassistantedupage.config_flow import EdupageConfigFlow
 
 import pytest
 import voluptuous as vol
@@ -271,7 +272,15 @@ async def test_options_menu_offers_general_settings_and_subjects(
     """The options dialog starts with the two configuration areas."""
     menu = await _options_menu(hass, config_entry.entry_id)
 
-    assert set(menu["menu_options"]) == {"general", "subjects"}
+    assert menu["menu_options"] == ["general", "subjects"]
+
+
+def test_options_flow_is_constructed_with_config_entry(config_entry):
+    """HA 2023.11 only exposes config_entry via OptionsFlowWithConfigEntry."""
+    flow = EdupageConfigFlow.async_get_options_flow(config_entry)
+
+    assert isinstance(flow, config_entries.OptionsFlowWithConfigEntry)
+    assert flow._config_entry is config_entry
 
 
 async def test_options_general_defaults_timetable_days_and_canteen(

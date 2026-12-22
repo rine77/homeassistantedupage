@@ -65,10 +65,10 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(
-        _config_entry: config_entries.ConfigEntry,
+        config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Return the options flow handler."""
-        return EdupageOptionsFlow()
+        return EdupageOptionsFlow(config_entry)
 
     def __init__(self) -> None:
         """Initialise the flow."""
@@ -535,17 +535,14 @@ class EdupageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return None
 
 
-class EdupageOptionsFlow(config_entries.OptionsFlow):
+class EdupageOptionsFlow(config_entries.OptionsFlowWithConfigEntry):
     """Handle EduPage integration options."""
 
     async def async_step_init(self, user_input=None):
         """Offer the two independent configuration areas."""
         return self.async_show_menu(
             step_id="init",
-            menu_options={
-                "general": "General settings",
-                "subjects": "Subject selection",
-            },
+            menu_options=["general", "subjects"],
         )
 
     async def async_step_general(self, user_input=None):

@@ -27,10 +27,14 @@ jobs:
             python: "3.12"
             home-assistant: "2025.1.4"
             test-plugin: "pytest-homeassistant-custom-component==0.13.205"
+            extra-packages: ""
           - job-name: pytest (HA 2026.11.3, Python 3.14)
             python: "3.14"
             home-assistant: "2026.11.3"
             test-plugin: "pytest-homeassistant==2026.11.3"
+            # habluetooth 10 removed recover_adapter and breaks the
+            # pytest-homeassistant 2026.11.3 bluetooth fixture at setup.
+            extra-packages: "habluetooth==9.0.0"
     steps:
       - uses: actions/checkout@v7
 
@@ -42,9 +46,10 @@ jobs:
         env:
           HA_VERSION: ${{ matrix.home-assistant }}
           HA_TEST_PLUGIN: ${{ matrix.test-plugin }}
+          HA_EXTRA_PACKAGES: ${{ matrix.extra-packages }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "homeassistant==$HA_VERSION" "$HA_TEST_PLUGIN" edupage-api==0.15.0 unidecode
+          python -m pip install "homeassistant==$HA_VERSION" "$HA_TEST_PLUGIN" edupage-api==0.15.0 unidecode $HA_EXTRA_PACKAGES
 
       - name: Run tests
         run: pytest tests -v

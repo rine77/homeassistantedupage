@@ -270,7 +270,9 @@ async def _collect_data(
             )
             data_ok[EXPERIMENTAL_HOMEWORK_KEY] = True
         except Exception as e:  # noqa: BLE001
-            _LOGGER.warning("get_homework failed: %s", e)
+            _LOGGER.warning(
+                "get_homework failed (%s)", type(e).__name__
+            )
             experimental_homework = []
             data_ok[EXPERIMENTAL_HOMEWORK_KEY] = False
 

@@ -112,8 +112,18 @@ class EduPageHomeworkTodoEntity(CoordinatorEntity, TodoListEntity):
     def available(self) -> bool:
         """Return whether homework data is currently usable."""
         if experimental_enabled(self.coordinator):
-            return experimental_source_ok(self.coordinator)
+            return bool(
+                self.coordinator.last_update_success
+                and experimental_source_ok(self.coordinator)
+            )
         return super().available
+
+    @property
+    def state(self):
+        """Return the incomplete-item count, or unknown in field-test mode."""
+        if experimental_enabled(self.coordinator):
+            return None
+        return super().state
 
     def _map_experimental_item(self, assignment) -> TodoItem:
         """Map one experimental get_homework() entry without claiming open."""
@@ -129,6 +139,8 @@ class EduPageHomeworkTodoEntity(CoordinatorEntity, TodoListEntity):
             description_parts.append(f"Teacher: {assignment.teacher}")
         if assignment.course_name:
             description_parts.append(f"Course: {assignment.course_name}")
+        if assignment.details:
+            description_parts.append(f"Details: {assignment.details}")
         description_parts.append("Source: experimental get_homework()")
         return TodoItem(
             uid=assignment.uid,

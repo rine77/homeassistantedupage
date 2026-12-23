@@ -8,7 +8,12 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from .assignment_helpers import event_matches_student
-from .const import CONF_STUDENT_ID, CONF_STUDENT_NAME, DOMAIN
+from .const import (
+    CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
+    CONF_STUDENT_ID,
+    CONF_STUDENT_NAME,
+    DOMAIN,
+)
 from .field_test_assignments import (
     experimental_assignments,
     experimental_enabled,
@@ -40,6 +45,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         coordinator, entry.data
     )
     calendars.append(edupage_assignments_calendar)
+
+    if entry.options.get(CONF_EXPERIMENTAL_HOMEWORK_SOURCE) is True:
+        calendars.append(
+            EduPageExperimentalAssignmentsCalendar(coordinator, entry.data)
+        )
 
     async_add_entities(calendars)
 
@@ -391,9 +401,9 @@ class EduPageAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
 
     @property
     def available(self) -> bool:
-        """Return whether assignment data is currently usable."""
+        """Return False in field-test mode so legacy data is not shown."""
         if experimental_enabled(self.coordinator):
-            return experimental_source_ok(self.coordinator)
+            return False
         return True
 
     def _subject_name(self, subject_id: Any) -> str | None:
@@ -453,56 +463,15 @@ class EduPageAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
             description="\n".join(description_parts),
         )
 
-    def _map_experimental_assignment(self, assignment) -> CalendarEvent | None:
-        """Map one normalized get_homework() entry to an all-day event."""
-        if assignment.due is None:
-            return None
-        summary_parts = [f"[{assignment.kind_title}]"]
-        if assignment.subject:
-            summary_parts.append(f"{assignment.subject}:")
-        summary_parts.append(assignment.title)
-
-        description_parts = [f"Type: {assignment.kind_title}"]
-        if assignment.subject:
-            description_parts.append(f"Subject: {assignment.subject}")
-        if assignment.teacher:
-            description_parts.append(f"Teacher: {assignment.teacher}")
-        if assignment.course_name:
-            description_parts.append(f"Course: {assignment.course_name}")
-        if assignment.date_from:
-            description_parts.append(f"From: {assignment.date_from.isoformat()}")
-        description_parts.append("Status: unknown")
-        description_parts.append("Source: experimental get_homework()")
-
-        return CalendarEvent(
-            start=assignment.due,
-            end=assignment.due + timedelta(days=1),
-            summary=" ".join(summary_parts),
-            description="\n".join(description_parts),
-        )
-
     def _calendar_events(self) -> list[CalendarEvent]:
-        """Return all supported dated entries in stable order."""
-        if not self.coordinator.data:
+        """Return all supported dated notifications in stable order."""
+        if not self.coordinator.data or experimental_enabled(self.coordinator):
             return []
-        if experimental_enabled(self.coordinator):
-            if not experimental_source_ok(self.coordinator):
-                return []
-            events = [
-                event
-                for assignment in experimental_assignments(self.coordinator)
-                if (event := self._map_experimental_assignment(assignment))
-                is not None
-            ]
-        else:
-            events = [
-                event
-                for notification in self.coordinator.data.get(
-                    "notifications", []
-                )
-                or []
-                if (event := self._map_notification(notification)) is not None
-            ]
+        events = [
+            event
+            for notification in self.coordinator.data.get("notifications", []) or []
+            if (event := self._map_notification(notification)) is not None
+        ]
         return sorted(events, key=lambda event: (event.start, event.summary))
 
     @property
@@ -518,6 +487,105 @@ class EduPageAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
         self, hass, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
         """Return assignments and exams overlapping the requested range."""
+        start_day = start_date.date()
+        end_day = end_date.date()
+        if end_date.time() != time.min:
+            end_day += timedelta(days=1)
+        return [
+            event
+            for event in self._calendar_events()
+            if event.end > start_day and event.start < end_day
+        ]
+
+
+class EduPageExperimentalAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
+    """Separate opt-in calendar for experimental get_homework() entries.
+
+    Keeping this entity separate protects existing automations attached to the
+    established assignments calendar. The entity name and unique ID are marked
+    as experimental.
+    """
+
+    def __init__(self, coordinator, data):
+        """Initialize the experimental assignments calendar."""
+        super().__init__(coordinator)
+        self._data = data
+        student = coordinator.data.get("student", {}) if coordinator.data else {}
+        self._student_id = student.get("id", data.get(CONF_STUDENT_ID, "unknown"))
+        self._student_name = student.get("name") or data.get(
+            CONF_STUDENT_NAME, "Unknown Student"
+        )
+        self._attr_name = compact_entity_name(
+            self._student_name, "Experimental assignments (field test)"
+        )
+        self._attr_unique_id = f"edupage_experimental_assignments_{self._student_id}"
+        self._attr_device_info = student_device_info(
+            self._student_id, self._student_name
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return whether experimental assignment data is fresh and usable."""
+        return bool(
+            self.coordinator.last_update_success
+            and experimental_enabled(self.coordinator)
+            and experimental_source_ok(self.coordinator)
+        )
+
+    def _map_assignment(self, assignment) -> CalendarEvent | None:
+        """Map one normalized get_homework() entry to an all-day event."""
+        if assignment.due is None:
+            return None
+        summary_parts = [f"[{assignment.kind_title}]"]
+        if assignment.subject:
+            summary_parts.append(f"{assignment.subject}:")
+        summary_parts.append(assignment.title)
+
+        description_parts = [f"Type: {assignment.kind_title}"]
+        if assignment.subject:
+            description_parts.append(f"Subject: {assignment.subject}")
+        if assignment.teacher:
+            description_parts.append(f"Teacher: {assignment.teacher}")
+        if assignment.course_name:
+            description_parts.append(f"Course: {assignment.course_name}")
+        if assignment.details:
+            description_parts.append(f"Details: {assignment.details}")
+        if assignment.date_from:
+            description_parts.append(f"From: {assignment.date_from.isoformat()}")
+        description_parts.append("Status: unknown")
+        description_parts.append("Source: experimental get_homework()")
+
+        return CalendarEvent(
+            start=assignment.due,
+            end=assignment.due + timedelta(days=1),
+            summary=" ".join(summary_parts),
+            description="\n".join(description_parts),
+        )
+
+    def _calendar_events(self) -> list[CalendarEvent]:
+        """Return dated experimental entries in stable order."""
+        if not self.available:
+            return []
+        events = [
+            event
+            for assignment in experimental_assignments(self.coordinator)
+            if (event := self._map_assignment(assignment)) is not None
+        ]
+        return sorted(events, key=lambda event: (event.start, event.summary))
+
+    @property
+    def event(self) -> CalendarEvent | None:
+        """Return today's or the next experimental assignment or exam."""
+        today = datetime.now(ZoneInfo(self.hass.config.time_zone)).date()
+        return next(
+            (event for event in self._calendar_events() if event.end > today),
+            None,
+        )
+
+    async def async_get_events(
+        self, hass, start_date: datetime, end_date: datetime
+    ) -> list[CalendarEvent]:
+        """Return experimental entries overlapping the requested range."""
         start_day = start_date.date()
         end_day = end_date.date()
         if end_date.time() != time.min:

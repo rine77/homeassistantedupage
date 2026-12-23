@@ -20,6 +20,7 @@ from edupage_api.homework import HomeworkType
 from custom_components.homeassistantedupage import _collect_data
 from custom_components.homeassistantedupage.calendar import (
     EduPageAssignmentsCalendar,
+    EduPageExperimentalAssignmentsCalendar,
 )
 from custom_components.homeassistantedupage.const import DOMAIN
 from custom_components.homeassistantedupage.event import (
@@ -62,6 +63,7 @@ def _assignment(
     subject="Maths",
     teacher="Teacher Example",
     course_name="4b · Maths",
+    details=None,
     date_from=date(2026, 9, 15),
     due=date(2026, 9, 20),
     due_next_lesson=False,
@@ -70,7 +72,7 @@ def _assignment(
         uid=uid,
         kind=kind,
         title=title,
-        details=None,
+        details=details,
         subject=subject,
         teacher=teacher,
         course_name=course_name,
@@ -266,24 +268,31 @@ async def test_collect_data_opt_out_does_not_call_get_homework():
     assert EXPERIMENTAL_HOMEWORK_KEY not in data["data_ok"]
 
 
-async def test_collect_data_opt_in_failure_is_explicit_not_timeline_fallback():
-    """A failed get_homework() call marks the source failed and keeps it empty."""
-    edupage = _collect_edupage(error=RuntimeError("synthetic failure"))
+async def test_collect_data_opt_in_failure_is_explicit_not_timeline_fallback(
+    caplog,
+):
+    """A failed get_homework() call marks the source failed and hides raw text."""
+    edupage = _collect_edupage(
+        error=RuntimeError("SYNTHETIC-PRIVATE-TITLE")
+    )
     edupage.get_notifications = AsyncMock(
         return_value=[{"id": 1, "type": "homework"}]
     )
     student = SimpleNamespace(person_id=1, name="Max")
 
-    data = await _collect_data(
-        edupage,
-        student,
-        "Max",
-        experimental_homework_source=True,
-    )
+    with caplog.at_level(logging.WARNING):
+        data = await _collect_data(
+            edupage,
+            student,
+            "Max",
+            experimental_homework_source=True,
+        )
 
     assert data[EXPERIMENTAL_HOMEWORK_KEY] == []
     assert data["data_ok"][EXPERIMENTAL_HOMEWORK_KEY] is False
     assert data["notifications"] == [{"id": 1, "type": "homework"}]
+    assert "SYNTHETIC-PRIVATE-TITLE" not in caplog.text
+    assert "RuntimeError" in caplog.text
 
 
 async def test_wrapper_get_homework_delegates_and_wraps_errors():
@@ -308,7 +317,12 @@ async def test_calendar_uses_only_experimental_entries_when_enabled(hass):
     """Opt-in calendar renders get_homework entries and ignores the timeline."""
     coordinator = _coordinator(hass, experimental=True)
     coordinator.data[EXPERIMENTAL_HOMEWORK_KEY] = [
-        _assignment("subid:EXAM", kind="exam", title="Algebra test"),
+        _assignment(
+            "subid:EXAM",
+            kind="exam",
+            title="Algebra test",
+            details="SYNTHETIC-EXAM-DETAIL",
+        ),
         _assignment(
             "superid:HW", kind="homework", title="Read chapter", due=date(2026, 9, 21)
         ),
@@ -331,7 +345,7 @@ async def test_calendar_uses_only_experimental_entries_when_enabled(hass):
             recipient=None,
         )
     ]
-    calendar = EduPageAssignmentsCalendar(coordinator, {})
+    calendar = EduPageExperimentalAssignmentsCalendar(coordinator, {})
     calendar.hass = hass
     tz = ZoneInfo("Europe/Berlin")
 
@@ -346,8 +360,70 @@ async def test_calendar_uses_only_experimental_entries_when_enabled(hass):
         "[Homework] Maths: Read chapter",
     ]
     assert "Status: unknown" in events[0].description
+    assert "SYNTHETIC-EXAM-DETAIL" in events[0].description
     assert "Source: experimental get_homework()" in events[0].description
     assert calendar.available is True
+    assert "Experimental" in calendar.name
+
+
+async def test_established_calendar_never_emits_experimental_entries(hass):
+    """Existing assignments calendar keeps only the timeline path."""
+    coordinator = _coordinator(hass, experimental=True)
+    coordinator.data[EXPERIMENTAL_HOMEWORK_KEY] = [
+        _assignment("subid:EXAM", kind="exam", title="Algebra test")
+    ]
+    calendar = EduPageAssignmentsCalendar(coordinator, {})
+    calendar.hass = hass
+    tz = ZoneInfo("Europe/Berlin")
+
+    events = await calendar.async_get_events(
+        hass,
+        datetime(2026, 9, 19, tzinfo=tz),
+        datetime(2026, 9, 21, tzinfo=tz),
+    )
+
+    assert events == []
+    assert calendar.available is False
+
+
+async def test_calendar_setup_registers_separate_entity_only_when_opted_in(
+    hass,
+):
+    """The field-test calendar is a separate entity and only created on opt-in."""
+    from custom_components.homeassistantedupage.calendar import (
+        async_setup_entry as setup_calendars,
+    )
+    from custom_components.homeassistantedupage.const import (
+        CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
+    )
+
+    coordinator = _coordinator(hass, experimental=True)
+    hass.data.setdefault(DOMAIN, {})["entry"] = coordinator
+    entry = SimpleNamespace(
+        entry_id="entry",
+        data={},
+        options={CONF_EXPERIMENTAL_HOMEWORK_SOURCE: True},
+    )
+    added = []
+
+    await setup_calendars(hass, entry, lambda entities: added.extend(entities))
+
+    assert any(
+        isinstance(entity, EduPageExperimentalAssignmentsCalendar)
+        for entity in added
+    )
+    assert any(
+        isinstance(entity, EduPageAssignmentsCalendar) for entity in added
+    )
+
+    coordinator.data[EXPERIMENTAL_HOMEWORK_ENABLED_KEY] = False
+    entry.options = {}
+    added.clear()
+    await setup_calendars(hass, entry, lambda entities: added.extend(entities))
+    assert not any(
+        isinstance(entity, EduPageExperimentalAssignmentsCalendar)
+        for entity in added
+    )
 
 
 async def test_calendar_experimental_failure_is_unavailable_no_fallback(hass):
@@ -364,7 +440,7 @@ async def test_calendar_experimental_failure_is_unavailable_no_fallback(hass):
             recipient=None,
         )
     ]
-    calendar = EduPageAssignmentsCalendar(coordinator, {})
+    calendar = EduPageExperimentalAssignmentsCalendar(coordinator, {})
     calendar.hass = hass
     tz = ZoneInfo("Europe/Berlin")
 
@@ -376,6 +452,32 @@ async def test_calendar_experimental_failure_is_unavailable_no_fallback(hass):
 
     assert events == []
     assert calendar.available is False
+
+
+async def test_calendar_experimental_unavailable_after_coordinator_failure(
+    hass,
+):
+    """A whole-coordinator failure is not reported as fresh data."""
+    coordinator = _coordinator(hass, experimental=True)
+    coordinator.data[EXPERIMENTAL_HOMEWORK_KEY] = [
+        _assignment("subid:EXAM", kind="exam", title="Algebra test")
+    ]
+    calendar = EduPageExperimentalAssignmentsCalendar(coordinator, {})
+    calendar.hass = hass
+    tz = ZoneInfo("Europe/Berlin")
+    span = (
+        datetime(2026, 9, 19, tzinfo=tz),
+        datetime(2026, 9, 21, tzinfo=tz),
+    )
+
+    assert await calendar.async_get_events(hass, *span)
+    coordinator.last_update_success = False
+    assert calendar.available is False
+    assert await calendar.async_get_events(hass, *span) == []
+
+    coordinator.last_update_success = True
+    assert calendar.available is True
+    assert await calendar.async_get_events(hass, *span)
 
 
 # ---------------------------------------------------------------------------
@@ -422,6 +524,7 @@ async def test_todo_uses_experimental_homework_with_unknown_status(hass):
     assert items[0].due == date(2026, 9, 21)
     assert items[1].due is None
     assert "Status: unknown" in items[0].description
+    assert entity.state is None
     assert entity.available is True
 
 
@@ -446,6 +549,33 @@ async def test_todo_experimental_failure_is_unavailable_no_fallback(hass):
 
     assert entity.todo_items == []
     assert entity.available is False
+    assert entity.state is None
+
+    coordinator.data["data_ok"][EXPERIMENTAL_HOMEWORK_KEY] = True
+    coordinator.last_update_success = False
+    assert entity.available is False
+
+    coordinator.last_update_success = True
+    assert entity.available is True
+
+
+async def test_todo_experimental_details_are_visible(hass):
+    """Task details must remain visible when the title is unhelpful."""
+    coordinator = _coordinator(hass, experimental=True)
+    coordinator.data[EXPERIMENTAL_HOMEWORK_KEY] = [
+        _assignment(
+            "superid:DETAIL",
+            kind="homework",
+            title="Assignment",
+            details="SYNTHETIC-TASK-DETAIL",
+            due=date(2026, 9, 21),
+        )
+    ]
+    entity = EduPageHomeworkTodoEntity(coordinator, 1, "Max Example")
+
+    item = entity.todo_items[0]
+
+    assert "SYNTHETIC-TASK-DETAIL" in f"{item.summary} {item.description}"
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ from .field_test_assignments import (
     EXPERIMENTAL_HOMEWORK_KEY,
     experimental_assignments,
     experimental_enabled,
+    experimental_source_ok,
 )
 from .const import (
     CONF_STUDENT_ID,
@@ -281,6 +282,25 @@ class EduPageAssignmentSensor(StateRestoringSensor):
     def _experimental_enabled(self) -> bool:
         """Return whether the opt-in get_homework() source is active."""
         return experimental_enabled(self.coordinator)
+
+    def _data_is_fresh(self):
+        """True when this sensor's data section was refreshed."""
+        if self._experimental_enabled:
+            return bool(
+                self.coordinator.last_update_success
+                and experimental_source_ok(self.coordinator)
+            )
+        return super()._data_is_fresh()
+
+    @property
+    def available(self):
+        """Return whether this sensor can show current usable data."""
+        if self._experimental_enabled:
+            return bool(
+                self.coordinator.last_update_success
+                and experimental_source_ok(self.coordinator)
+            )
+        return super().available
 
     def __init__(self, coordinator, student_id, student_name) -> None:
         """Initialize a sensor associated with the student's device."""
@@ -549,6 +569,11 @@ class EduPageUpcomingExamsSensor(EduPageOpenHomeworkSensor):
         """Return the number of exams scheduled for today or later."""
         today = self._today()
         count = sum(exam_date >= today for exam_date, _ in self._dated_exams())
+        if self._experimental_enabled:
+            if not self._data_is_fresh():
+                self._last_value = None
+                return None
+            return self._set_value(count)
         return self._state_with_fallback(count)
 
 

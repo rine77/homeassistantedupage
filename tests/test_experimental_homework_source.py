@@ -628,6 +628,20 @@ async def test_experimental_sensors_do_not_claim_unknown_homework_status(hass):
     )
     assert open_sensor.extra_state_attributes["status_known"] is False
 
+    coordinator.data["data_ok"][EXPERIMENTAL_HOMEWORK_KEY] = False
+    assert upcoming.state is None
+    assert upcoming.available is False
+    assert open_sensor.available is False
+
+    coordinator.data["data_ok"][EXPERIMENTAL_HOMEWORK_KEY] = True
+    coordinator.last_update_success = False
+    assert upcoming.state is None
+    assert upcoming.available is False
+
+    coordinator.last_update_success = True
+    assert upcoming.state == 2
+    assert upcoming.available is True
+
 
 # ---------------------------------------------------------------------------
 # automation trigger suppression

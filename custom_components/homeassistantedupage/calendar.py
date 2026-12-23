@@ -9,6 +9,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from .assignment_helpers import event_matches_student
 from .const import CONF_STUDENT_ID, CONF_STUDENT_NAME, DOMAIN
+from .field_test_assignments import (
+    experimental_assignments,
+    experimental_enabled,
+    experimental_source_ok,
+)
 from .entity_helpers import compact_entity_name, student_device_info
 from .event import _event_type_value
 from zoneinfo import ZoneInfo
@@ -386,7 +391,9 @@ class EduPageAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
 
     @property
     def available(self) -> bool:
-        """Return True because an empty assignments calendar is valid."""
+        """Return whether assignment data is currently usable."""
+        if experimental_enabled(self.coordinator):
+            return experimental_source_ok(self.coordinator)
         return True
 
     def _subject_name(self, subject_id: Any) -> str | None:
@@ -446,15 +453,56 @@ class EduPageAssignmentsCalendar(CoordinatorEntity, CalendarEntity):
             description="\n".join(description_parts),
         )
 
+    def _map_experimental_assignment(self, assignment) -> CalendarEvent | None:
+        """Map one normalized get_homework() entry to an all-day event."""
+        if assignment.due is None:
+            return None
+        summary_parts = [f"[{assignment.kind_title}]"]
+        if assignment.subject:
+            summary_parts.append(f"{assignment.subject}:")
+        summary_parts.append(assignment.title)
+
+        description_parts = [f"Type: {assignment.kind_title}"]
+        if assignment.subject:
+            description_parts.append(f"Subject: {assignment.subject}")
+        if assignment.teacher:
+            description_parts.append(f"Teacher: {assignment.teacher}")
+        if assignment.course_name:
+            description_parts.append(f"Course: {assignment.course_name}")
+        if assignment.date_from:
+            description_parts.append(f"From: {assignment.date_from.isoformat()}")
+        description_parts.append("Status: unknown")
+        description_parts.append("Source: experimental get_homework()")
+
+        return CalendarEvent(
+            start=assignment.due,
+            end=assignment.due + timedelta(days=1),
+            summary=" ".join(summary_parts),
+            description="\n".join(description_parts),
+        )
+
     def _calendar_events(self) -> list[CalendarEvent]:
-        """Return all supported dated notifications in stable order."""
+        """Return all supported dated entries in stable order."""
         if not self.coordinator.data:
             return []
-        events = [
-            event
-            for notification in self.coordinator.data.get("notifications", []) or []
-            if (event := self._map_notification(notification)) is not None
-        ]
+        if experimental_enabled(self.coordinator):
+            if not experimental_source_ok(self.coordinator):
+                return []
+            events = [
+                event
+                for assignment in experimental_assignments(self.coordinator)
+                if (event := self._map_experimental_assignment(assignment))
+                is not None
+            ]
+        else:
+            events = [
+                event
+                for notification in self.coordinator.data.get(
+                    "notifications", []
+                )
+                or []
+                if (event := self._map_notification(notification)) is not None
+            ]
         return sorted(events, key=lambda event: (event.start, event.summary))
 
     @property

@@ -74,10 +74,11 @@
       },
       "general": {
         "title": "Allgemeine Einstellungen",
-        "description": "Legen Sie fest, wie viele Tage des Stundenplans abgerufen werden und ob Mensa-Speisepläne abgerufen werden sollen.",
+        "description": "Legen Sie fest, wie viele Tage des Stundenplans abgerufen werden und ob Mensa-Speisepläne abgerufen werden sollen. Die experimentelle Option schaltet Hausaufgaben- und Prüfungsanzeigen auf die get_homework()-Feldtestquelle um; der Erledigungsstatus ist unbekannt, und Hausaufgaben-/Prüfungs-Automationstrigger werden unterdrückt.",
         "data": {
           "timetable_days": "Stundenplan-Tage im Voraus",
-          "fetch_canteen": "Mensa-Speisepläne abrufen"
+          "fetch_canteen": "Mensa-Speisepläne abrufen",
+          "experimental_homework_source": "Experimentell: Hausaufgaben- und Prüfungsquelle (Feldtest)"
         }
       },
       "subjects": {

@@ -20,6 +20,7 @@ from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
     CONF_FETCH_CANTEEN,
     CONF_NO_SUBJECT_SENSORS,
     CONF_PHPSESSID,
@@ -29,6 +30,7 @@ from .const import (
     CONF_SUBJECT_IDS,
     CONF_TIMETABLE_DAYS,
     CONF_TWO_FACTOR_CODE,
+    DEFAULT_EXPERIMENTAL_HOMEWORK_SOURCE,
     DEFAULT_FETCH_CANTEEN,
     DEFAULT_TIMETABLE_DAYS,
     DOMAIN,
@@ -551,6 +553,10 @@ class EdupageOptionsFlow(config_entries.OptionsFlowWithConfigEntry):
             options = dict(self.config_entry.options)
             options[CONF_TIMETABLE_DAYS] = int(user_input[CONF_TIMETABLE_DAYS])
             options[CONF_FETCH_CANTEEN] = bool(user_input[CONF_FETCH_CANTEEN])
+            if user_input.get(CONF_EXPERIMENTAL_HOMEWORK_SOURCE):
+                options[CONF_EXPERIMENTAL_HOMEWORK_SOURCE] = True
+            else:
+                options.pop(CONF_EXPERIMENTAL_HOMEWORK_SOURCE, None)
             return self.async_create_entry(title="", data=options)
 
         timetable_days = self.config_entry.options.get(
@@ -566,6 +572,12 @@ class EdupageOptionsFlow(config_entries.OptionsFlowWithConfigEntry):
         fetch_canteen = bool(
             self.config_entry.options.get(
                 CONF_FETCH_CANTEEN, DEFAULT_FETCH_CANTEEN
+            )
+        )
+        experimental_homework_source = bool(
+            self.config_entry.options.get(
+                CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
+                DEFAULT_EXPERIMENTAL_HOMEWORK_SOURCE,
             )
         )
 
@@ -586,6 +598,10 @@ class EdupageOptionsFlow(config_entries.OptionsFlowWithConfigEntry):
                     vol.Required(
                         CONF_FETCH_CANTEEN,
                         default=fetch_canteen,
+                    ): bool,
+                    vol.Required(
+                        CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
+                        default=experimental_homework_source,
                     ): bool,
                 }
             ),

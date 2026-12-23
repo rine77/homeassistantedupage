@@ -30,6 +30,7 @@ def test_options_dialog_translations_cover_menu_and_steps(path):
     assert set(steps["general"]["data"]) == {
         "timetable_days",
         "fetch_canteen",
+        "experimental_homework_source",
     }
     assert set(steps["subjects"]["data"]) == {
         "subject_ids",

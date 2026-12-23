@@ -75,10 +75,11 @@
       },
       "general": {
         "title": "Ajustes generales",
-        "description": "Configura cuántos días de horario se obtienen y si se obtienen los menús de la cantina.",
+        "description": "Configura cuántos días de horario se obtienen y si se obtienen los menús de la cantina. La opción experimental cambia las vistas de tareas y exámenes a la fuente get_homework() para prueba de campo; el estado de finalización es desconocido y los disparadores de automatización de tareas y exámenes se suprimen.",
         "data": {
           "timetable_days": "Días de horario hacia adelante",
-          "fetch_canteen": "Cargar menús de la cantina"
+          "fetch_canteen": "Cargar menús de la cantina",
+          "experimental_homework_source": "Experimental: fuente de tareas y exámenes (prueba de campo)"
         }
       },
       "subjects": {

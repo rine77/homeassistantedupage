@@ -75,10 +75,11 @@
       },
       "general": {
         "title": "Ustawienia ogólne",
-        "description": "Ustaw liczbę dni planu lekcji do pobrania oraz to, czy pobierać menu stołówki.",
+        "description": "Ustaw liczbę dni planu lekcji do pobrania oraz to, czy pobierać menu stołówki. Opcja eksperymentalna przełącza widoki zadań i egzaminów na źródło get_homework() do testu polowego; status ukończenia jest nieznany, a wyzwalacze automatyzacji zadań i egzaminów są wyłączone.",
         "data": {
           "timetable_days": "Dni planu lekcji do przodu",
-          "fetch_canteen": "Pobieraj menu stołówki"
+          "fetch_canteen": "Pobieraj menu stołówki",
+          "experimental_homework_source": "Eksperymentalne: źródło zadań i egzaminów (test polowy)"
         }
       },
       "subjects": {

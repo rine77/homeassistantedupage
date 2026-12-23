@@ -75,10 +75,11 @@
       },
       "general": {
         "title": "General settings",
-        "description": "Configure how many timetable days are fetched and whether canteen menus are fetched.",
+        "description": "Configure how many timetable days are fetched and whether canteen menus are fetched. The experimental option switches homework and exam displays to the get_homework() field-test source; completion status is unknown and homework/exam automation triggers are suppressed.",
         "data": {
           "timetable_days": "Timetable days ahead",
-          "fetch_canteen": "Fetch canteen menus"
+          "fetch_canteen": "Fetch canteen menus",
+          "experimental_homework_source": "Experimental: homework and exam source (field test)"
         }
       },
       "subjects": {

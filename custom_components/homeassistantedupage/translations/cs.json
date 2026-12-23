@@ -75,10 +75,11 @@
       },
       "general": {
         "title": "Obecná nastavení",
-        "description": "Nastavte, kolik dní rozvrhu se má načítat a zda se má načítat jídelníček.",
+        "description": "Nastavte, kolik dní rozvrhu se má načítat a zda se má načítat jídelníček. Experimentální volba přepne zobrazení úkolů a zkoušek na zdroj get_homework() pro terénní test; stav splnění je neznámý a automatizační triggery úkolů a zkoušek jsou potlačeny.",
         "data": {
           "timetable_days": "Dny rozvrhu dopředu",
-          "fetch_canteen": "Načítat jídelníček"
+          "fetch_canteen": "Načítat jídelníček",
+          "experimental_homework_source": "Experimentální: zdroj úkolů a zkoušek (test v terénu)"
         }
       },
       "subjects": {

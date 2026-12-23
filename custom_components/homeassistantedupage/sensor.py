@@ -13,6 +13,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 from .assignment_helpers import event_matches_student, event_recipient
 from .note_helpers import NOTE_TYPES, note_attributes
+from .field_test_assignments import (
+    EXPERIMENTAL_HOMEWORK_KEY,
+    experimental_assignments,
+    experimental_enabled,
+)
 from .const import (
     CONF_STUDENT_ID,
     CONF_STUDENT_NAME,
@@ -265,7 +270,17 @@ async def async_setup_entry(
 class EduPageAssignmentSensor(StateRestoringSensor):
     """Base class for sensors derived from assignment notifications."""
 
-    _data_key = "notifications"
+    @property
+    def _data_key(self):
+        """Return the coordinator section backing this sensor."""
+        if experimental_enabled(self.coordinator):
+            return EXPERIMENTAL_HOMEWORK_KEY
+        return "notifications"
+
+    @property
+    def _experimental_enabled(self) -> bool:
+        """Return whether the opt-in get_homework() source is active."""
+        return experimental_enabled(self.coordinator)
 
     def __init__(self, coordinator, student_id, student_name) -> None:
         """Initialize a sensor associated with the student's device."""
@@ -277,6 +292,20 @@ class EduPageAssignmentSensor(StateRestoringSensor):
         self._attr_device_info = student_device_info(
             student_id, self._student_name
         )
+
+    def _apply_restored(self, last_state):
+        """Do not restore a legacy timeline value into experimental mode."""
+        if self._experimental_enabled:
+            self._last_value = None
+            return
+        super()._apply_restored(last_state)
+
+    def _experimental_unknown_status(self) -> bool:
+        """Clear stale values when experimental status is unknown."""
+        if not self._experimental_enabled:
+            return False
+        self._last_value = None
+        return True
 
     @property
     def _notifications(self):
@@ -295,8 +324,20 @@ class EduPageAssignmentSensor(StateRestoringSensor):
             )
         ]
 
+    def _experimental_items(self):
+        """Return normalized experimental entries."""
+        if not self._experimental_enabled:
+            return []
+        return experimental_assignments(self.coordinator)
+
     def _homework(self):
         """Return homework notifications, including undated items."""
+        if self._experimental_enabled:
+            return [
+                item
+                for item in self._experimental_items()
+                if item.kind == "homework"
+            ]
         return [
             notification
             for notification in self._notifications
@@ -305,6 +346,12 @@ class EduPageAssignmentSensor(StateRestoringSensor):
 
     def _dated_exams(self):
         """Return pairs of exam dates and exam notifications."""
+        if self._experimental_enabled:
+            exams = []
+            for item in self._experimental_items():
+                if item.kind in {"exam", "project", "test"} and item.due:
+                    exams.append((item.due, item))
+            return exams
         exams = []
         for notification in self._notifications:
             if _event_type_value(notification) not in _EXAM_TYPES:
@@ -315,7 +362,9 @@ class EduPageAssignmentSensor(StateRestoringSensor):
         return exams
 
     def _due_date(self, notification) -> date | None:
-        """Return a homework notification's deadline."""
+        """Return a homework item's deadline."""
+        if self._experimental_enabled:
+            return getattr(notification, "due", None)
         additional_data = getattr(notification, "additional_data", None) or {}
         return _parse_notification_date(additional_data.get("date"))
 
@@ -333,7 +382,10 @@ class EduPageAssignmentSensor(StateRestoringSensor):
     @property
     def extra_state_attributes(self):
         """Expose whether the notification data is stale."""
-        return {"data_stale": self.data_stale}
+        attributes = {"data_stale": self.data_stale}
+        if self._experimental_enabled:
+            attributes["data_source"] = "experimental_get_homework"
+        return attributes
 
 
 class EduPageOpenHomeworkSensor(EduPageAssignmentSensor):
@@ -356,10 +408,20 @@ class EduPageOpenHomeworkSensor(EduPageAssignmentSensor):
     @property
     def state(self):
         """Return the number of incomplete homework items."""
+        if self._experimental_unknown_status():
+            return None
         count = sum(
             not bool(getattr(item, "is_done", False)) for item in self._homework()
         )
         return self._state_with_fallback(count)
+
+    @property
+    def extra_state_attributes(self):
+        """Expose whether the experimental status is known."""
+        attributes = super().extra_state_attributes
+        if self._experimental_enabled:
+            attributes["status_known"] = False
+        return attributes
 
 
 class EduPageOverdueHomeworkSensor(EduPageOpenHomeworkSensor):
@@ -377,6 +439,8 @@ class EduPageOverdueHomeworkSensor(EduPageOpenHomeworkSensor):
     @property
     def state(self):
         """Return the number of incomplete overdue homework items."""
+        if self._experimental_unknown_status():
+            return None
         today = self._today()
         count = sum(
             not bool(getattr(item, "is_done", False))
@@ -427,6 +491,9 @@ class EduPageNextHomeworkDeadlineSensor(EduPageAssignmentSensor):
     @property
     def state(self):
         """Return the next incomplete homework deadline."""
+        if self._experimental_unknown_status():
+            self._next_homework = None
+            return None
         if self._data_is_fresh():
             next_item = self._next_item()
             self._next_homework = next_item[1] if next_item else None
@@ -438,6 +505,8 @@ class EduPageNextHomeworkDeadlineSensor(EduPageAssignmentSensor):
     def extra_state_attributes(self):
         """Expose details of the homework behind the next deadline."""
         attributes = super().extra_state_attributes
+        if self._experimental_enabled:
+            attributes["status_known"] = False
         if self._next_homework is None:
             return attributes
 

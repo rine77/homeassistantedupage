@@ -75,10 +75,11 @@
       },
       "general": {
         "title": "Všeobecné nastavenia",
-        "description": "Nastavte, koľko dní rozvrhu sa má načítať a či sa má načítavať jedálny lístok.",
+        "description": "Nastavte, koľko dní rozvrhu sa má načítať a či sa má načítavať jedálny lístok. Experimentálna voľba prepne zobrazenia úloh a skúšok na zdroj get_homework() pre test v teréne; stav splnenia je neznámy a automatizačné triggre úloh a skúšok sú potlačené.",
         "data": {
           "timetable_days": "Dni rozvrhu dopredu",
-          "fetch_canteen": "Načítavať jedálny lístok"
+          "fetch_canteen": "Načítavať jedálny lístok",
+          "experimental_homework_source": "Experimentálne: zdroj úloh a skúšok (test v teréne)"
         }
       },
       "subjects": {

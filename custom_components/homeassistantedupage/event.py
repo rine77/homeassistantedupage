@@ -19,6 +19,7 @@ from .assignment_helpers import (
 )
 from .const import CONF_STUDENT_ID, CONF_STUDENT_NAME, DOMAIN
 from .entity_helpers import compact_entity_name, student_device_info
+from .field_test_assignments import experimental_enabled
 from .grade_helpers import grade_event_details_withheld, matching_grade
 from .note_helpers import NOTE_TYPES, note_attributes, note_matches_student
 
@@ -265,6 +266,16 @@ class EduPageEventEntity(CoordinatorEntity, EventEntity):
                 # by updating the event entity or triggering its automations.
                 continue
             mapped_type = _TYPE_MAP.get(raw_type)
+            if experimental_enabled(self.coordinator) and mapped_type in {
+                EVENT_NEW_HOMEWORK,
+                EVENT_NEW_EXAM,
+            }:
+                # Experimental display entries must not trigger automations,
+                # and the shared timeline must not fire unverified homework or
+                # exam events while the opt-in source is active.
+                mapped_type = None
+                handled_ids.add(event_id)
+                continue
             if raw_type == "homework":
                 status = event_match_status(
                     event,

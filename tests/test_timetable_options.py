@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components import homeassistantedupage as integration
 from custom_components.homeassistantedupage.const import (
+    CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
     CONF_FETCH_CANTEEN,
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
@@ -43,6 +44,7 @@ async def test_setup_entry_passes_timetable_options(
         "options": {
             CONF_TIMETABLE_DAYS: 21,
             CONF_FETCH_CANTEEN: False,
+            CONF_EXPERIMENTAL_HOMEWORK_SOURCE: True,
         },
     }
     if "subentries_data" in signature(config_entries.ConfigEntry).parameters:
@@ -70,9 +72,11 @@ async def test_setup_entry_passes_timetable_options(
         *,
         timetable_days=14,
         fetch_canteen=True,
+        experimental_homework_source=False,
     ):
         captured["timetable_days"] = timetable_days
         captured["fetch_canteen"] = fetch_canteen
+        captured["experimental_homework_source"] = experimental_homework_source
         return {"student": {"id": 123, "name": "Max"}, "notifications": []}
 
     monkeypatch.setattr(integration, "_collect_data", fake_collect)
@@ -87,7 +91,12 @@ async def test_setup_entry_passes_timetable_options(
 
     assert await integration.async_setup_entry(hass, entry) is True
 
-    assert captured == {"timetable_days": 21, "fetch_canteen": False}
+    assert captured == {
+        "timetable_days": 21,
+        "fetch_canteen": False,
+        "experimental_homework_source": True,
+    }
     coordinator = hass.data[DOMAIN][entry.entry_id]
     assert coordinator.timetable_days == 21
     assert coordinator.fetch_canteen is False
+    assert coordinator.experimental_homework_source is True

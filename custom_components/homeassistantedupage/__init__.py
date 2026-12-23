@@ -22,16 +22,23 @@ from edupage_api.lunches import MealType
 from edupage_api.grades import Term
 from .const import (
     DOMAIN,
+    CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
     CONF_FETCH_CANTEEN,
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
     CONF_STUDENT_NAME,
     CONF_SUBDOMAIN,
     CONF_TIMETABLE_DAYS,
+    DEFAULT_EXPERIMENTAL_HOMEWORK_SOURCE,
     DEFAULT_FETCH_CANTEEN,
     DEFAULT_TIMETABLE_DAYS,
     MAX_TIMETABLE_DAYS,
     MIN_TIMETABLE_DAYS,
+)
+from .field_test_assignments import (
+    EXPERIMENTAL_HOMEWORK_ENABLED_KEY,
+    EXPERIMENTAL_HOMEWORK_KEY,
+    normalize_field_test_assignments,
 )
 
 _LOGGER = logging.getLogger("custom_components.homeassistant_edupage")
@@ -168,6 +175,7 @@ async def _collect_data(
     *,
     timetable_days=DEFAULT_TIMETABLE_DAYS,
     fetch_canteen=DEFAULT_FETCH_CANTEEN,
+    experimental_homework_source=DEFAULT_EXPERIMENTAL_HOMEWORK_SOURCE,
 ):
     """Gather all EduPage data sections for a student.
 
@@ -252,6 +260,19 @@ async def _collect_data(
         _LOGGER.warning("get_notifications failed: %s", e)
         notifications = []
         data_ok["notifications"] = False
+
+    experimental_homework = []
+    if experimental_homework_source:
+        try:
+            raw_homework = await edupage.get_homework()
+            experimental_homework = normalize_field_test_assignments(
+                raw_homework
+            )
+            data_ok[EXPERIMENTAL_HOMEWORK_KEY] = True
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("get_homework failed: %s", e)
+            experimental_homework = []
+            data_ok[EXPERIMENTAL_HOMEWORK_KEY] = False
 
     today = datetime.now().date()
     timetable_days = _option_timetable_days(timetable_days)
@@ -383,6 +404,8 @@ async def _collect_data(
         "canteen_menu": canteen_menu_data,
         "cancelled_lessons": timetable_data_canceled,
         "notifications": notifications,
+        EXPERIMENTAL_HOMEWORK_ENABLED_KEY: bool(experimental_homework_source),
+        EXPERIMENTAL_HOMEWORK_KEY: experimental_homework,
         "timetable_changes": timetable_changes,
         "missing_teachers": missing_teachers,
         "next_ringing": next_ringing,
@@ -501,6 +524,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     fetch_canteen = bool(
         entry.options.get(CONF_FETCH_CANTEEN, DEFAULT_FETCH_CANTEEN)
     )
+    experimental_homework_source = bool(
+        entry.options.get(
+            CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
+            DEFAULT_EXPERIMENTAL_HOMEWORK_SOURCE,
+        )
+    )
     edupage = Edupage(hass=hass, sessionid=phpsessid)
     session_context_lock = _session_context_lock(hass, _account_key(username))
     coordinator = None
@@ -598,6 +627,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 student_name,
                 timetable_days=timetable_days,
                 fetch_canteen=fetch_canteen,
+                experimental_homework_source=experimental_homework_source,
             )
             await persist_rotated_session()
             return data
@@ -650,6 +680,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     setattr(coordinator, "subdomain", subdomain)
     setattr(coordinator, "timetable_days", timetable_days)
     setattr(coordinator, "fetch_canteen", fetch_canteen)
+    setattr(
+        coordinator,
+        "experimental_homework_source",
+        experimental_homework_source,
+    )
 
     try:
         hass.data[DOMAIN][entry.entry_id] = coordinator

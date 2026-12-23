@@ -219,6 +219,15 @@ class Edupage:
                 f"EDUPAGE error updating get_notifications() data from API: {e}"
             )
 
+    async def get_homework(self):
+        """Fetch the selected child's homework/exam list for the field test."""
+        try:
+            return await self.hass.async_add_executor_job(self.api.get_homework)
+        except Exception as e:  # noqa: BLE001
+            raise UpdateFailed(
+                f"EDUPAGE error updating get_homework() data from API: {e}"
+            )
+
     async def get_students(self):
         try:
             return await self.hass.async_add_executor_job(self.api.get_students)

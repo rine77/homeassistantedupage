@@ -13,6 +13,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .assignment_helpers import event_matches_student
 from .const import CONF_STUDENT_ID, CONF_STUDENT_NAME, DOMAIN
+from .field_test_assignments import (
+    experimental_assignments,
+    experimental_enabled,
+    experimental_source_ok,
+)
 from .entity_helpers import compact_entity_name, student_device_info
 from .event import _event_type_value
 
@@ -104,10 +109,56 @@ class EduPageHomeworkTodoEntity(CoordinatorEntity, TodoListEntity):
         )
 
     @property
+    def available(self) -> bool:
+        """Return whether homework data is currently usable."""
+        if experimental_enabled(self.coordinator):
+            return experimental_source_ok(self.coordinator)
+        return super().available
+
+    def _map_experimental_item(self, assignment) -> TodoItem:
+        """Map one experimental get_homework() entry without claiming open."""
+        summary = (
+            f"{assignment.subject}: {assignment.title}"
+            if assignment.subject
+            else assignment.title
+        )
+        description_parts = ["Status: unknown"]
+        if assignment.subject:
+            description_parts.append(f"Subject: {assignment.subject}")
+        if assignment.teacher:
+            description_parts.append(f"Teacher: {assignment.teacher}")
+        if assignment.course_name:
+            description_parts.append(f"Course: {assignment.course_name}")
+        description_parts.append("Source: experimental get_homework()")
+        return TodoItem(
+            uid=assignment.uid,
+            summary=summary,
+            status=None,
+            due=assignment.due,
+            description="\n".join(description_parts),
+        )
+
+    @property
     def todo_items(self) -> list[TodoItem]:
         """Return homework items from the latest coordinator data."""
         if not self.coordinator.data:
             return []
+        if experimental_enabled(self.coordinator):
+            if not experimental_source_ok(self.coordinator):
+                return []
+            items = [
+                self._map_experimental_item(assignment)
+                for assignment in experimental_assignments(self.coordinator)
+                if assignment.kind == "homework"
+            ]
+            return sorted(
+                items,
+                key=lambda item: (
+                    item.due is None,
+                    item.due or date.max,
+                    item.summary or "",
+                ),
+            )
         notifications = self.coordinator.data.get("notifications", []) or []
         items = [
             self._map_item(event)

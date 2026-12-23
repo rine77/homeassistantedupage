@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from edupage_api.exceptions import NotParentException
 
 from custom_components.homeassistantedupage.const import (
+    CONF_EXPERIMENTAL_HOMEWORK_SOURCE,
     CONF_FETCH_CANTEEN,
     CONF_PHPSESSID,
     CONF_STUDENT_ID,
@@ -297,6 +298,7 @@ async def test_options_general_defaults_timetable_days_and_canteen(
 
     assert validated[CONF_TIMETABLE_DAYS] == 14
     assert validated[CONF_FETCH_CANTEEN] is True
+    assert validated[CONF_EXPERIMENTAL_HOMEWORK_SOURCE] is False
     assert CONF_SUBJECT_IDS not in validated
 
 
@@ -320,6 +322,42 @@ async def test_options_general_stores_timetable_days_and_canteen(
         CONF_TIMETABLE_DAYS: 21,
         CONF_FETCH_CANTEEN: False,
     }
+
+
+async def test_options_general_stores_and_removes_experimental_flag(
+        hass: HomeAssistant,
+        config_entry,
+):
+    """The field-test flag is opt-in and removed when switched off."""
+    _coordinator_with_subjects(hass, config_entry.entry_id, [])
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_TIMETABLE_DAYS: 14,
+            CONF_FETCH_CANTEEN: True,
+            CONF_EXPERIMENTAL_HOMEWORK_SOURCE: True,
+        },
+    )
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_EXPERIMENTAL_HOMEWORK_SOURCE] is True
+
+    result = await _open_options_step(
+        hass, config_entry.entry_id, "general"
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_TIMETABLE_DAYS: 14,
+            CONF_FETCH_CANTEEN: True,
+            CONF_EXPERIMENTAL_HOMEWORK_SOURCE: False,
+        },
+    )
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert CONF_EXPERIMENTAL_HOMEWORK_SOURCE not in config_entry.options
 
 
 async def test_options_general_preserves_subject_ids_and_unrelated_options(

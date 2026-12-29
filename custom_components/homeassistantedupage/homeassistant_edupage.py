@@ -316,20 +316,44 @@ class Edupage:
             # message author to that child. Do not switch or dispatch a write.
             raise EdupageChildContextError("EduPage parent writes are disabled")
 
-        matching_children = [
-            child
-            for child in children or []
-            if str(child.person_id) == str(student_id)
-            and str(child.subdomain).casefold() == str(subdomain).casefold()
-        ]
-        if len(matching_children) != 1:
-            raise EdupageChildContextError(
-                "Unable to establish the configured EduPage child context"
+        if children:
+            matching_children = [
+                child
+                for child in children
+                if str(child.person_id) == str(student_id)
+                and str(child.subdomain).casefold() == str(subdomain).casefold()
+            ]
+            if len(matching_children) != 1:
+                raise EdupageChildContextError(
+                    "Unable to establish the configured EduPage child context"
+                )
+            switch_target = matching_children[0]
+            child_id = switch_target.person_id
+        else:
+            # EduPage can return a valid logged-in MyAccount page whose school
+            # box has no child circles (observed during school holidays), so
+            # get_children() returns []. switch_to_child() also accepts a numeric
+            # student id on the current school; every server-side check below
+            # still applies before any data is adopted.
+            if isinstance(student_id, bool):
+                raise EdupageChildContextError(
+                    "Unable to establish the configured EduPage child context"
+                )
+            try:
+                child_id = int(student_id)
+            except (TypeError, ValueError) as exc:
+                raise EdupageChildContextError(
+                    "Unable to establish the configured EduPage child context"
+                ) from exc
+            _LOGGER.debug(
+                "EDUPAGE MyAccount child roster is empty for %s; "
+                "trying direct child selection",
+                subdomain,
             )
+            switch_target = child_id
 
-        child = matching_children[0]
         try:
-            self.api.switch_to_child(child)
+            self.api.switch_to_child(switch_target)
         except (BadCredentialsException, IndexError) as exc:
             raise EdupageSessionExpired(
                 "EduPage session expired while switching to the selected child"
@@ -358,7 +382,7 @@ class Edupage:
                 server_child_ids = self._server_child_ids_from_page(user_page)
                 if not server_child_ids:
                     raise ValueError("missing server child identifier")
-                if server_child_ids != {int(child.person_id)}:
+                if server_child_ids != {child_id}:
                     raise ValueError("EduPage selected a different child context")
 
             else:
@@ -368,11 +392,11 @@ class Edupage:
                 ):
                     raise ValueError("invalid server child identifier")
                 server_child_id = int(server_child_id)
-                if server_child_id != child.person_id:
+                if server_child_id != child_id:
                     raise ValueError("EduPage selected a different child context")
 
             if (
-                self.api._selected_child_id != child.person_id
+                self.api._selected_child_id != child_id
                 or str(self.api.subdomain).casefold() != str(subdomain).casefold()
             ):
                 raise ValueError("EduPage selected a different child context")
@@ -381,7 +405,7 @@ class Edupage:
             matching_students = [
                 student
                 for student in students
-                if str(student.person_id) == str(child.person_id)
+                if str(student.person_id) == str(child_id)
             ]
             if len(matching_students) != 1:
                 raise ValueError("selected child is absent from the school data")

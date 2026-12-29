@@ -465,3 +465,310 @@ async def test_ha_entry_load_and_refresh_publish_only_confirmed_data(hass, monke
     finally:
         if coordinator is not None:
             await coordinator.async_shutdown()
+
+
+def _account_page_without_children():
+    """MyAccount page with a logged-in school box but zero child circles."""
+    return (
+        f'<div class="account-box selected box-ok">'
+        f'<a data-rowid="edupage;{SCHOOL};synthetic-parent;Rodic" '
+        f'data-edupage="{SCHOOL}"></a>'
+        f"</div>"
+    )
+
+
+def _run_empty_roster_select(student_id=CHILD_ID, switch_text="OK", confirm_page=None):
+    wrapper, api = _wrapper_with_api()
+    wrapper.verify_server_marker = True
+    if confirm_page is None:
+        confirm_page = _user_page(
+            edubar_child=CHILD_ID,
+            userhome_child=CHILD_ID,
+            student_firstname="Holiday",
+        )
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=_account_page_without_children())
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text=switch_text)
+        http.get(
+            f"https://{SCHOOL}.edupage.org/user",
+            response_list=[
+                {"text": _user_page(edubar_child=CHILD_ID, student_firstname="Sdk")},
+                {"text": confirm_page},
+            ],
+        )
+        student = wrapper._select_student_context(student_id, SCHOOL)
+        history = list(http.request_history)
+    return student, api, history, wrapper
+
+
+def test_empty_roster_falls_back_to_direct_student_id_on_same_school():
+    """MyAccount with no child circles still selects the configured child by id."""
+    student, api, history, wrapper = _run_empty_roster_select()
+
+    assert student.person_id == CHILD_ID
+    assert student.name == "Holiday Child"
+    assert api.data["dbi"]["students"][str(CHILD_ID)]["firstname"] == "Holiday"
+    assert api.subdomain == SCHOOL
+    assert wrapper.grades_attributable is False
+
+    assert [(r.method, r.path_url.split("?")[0]) for r in history] == [
+        ("GET", "/portal/"),
+        ("GET", "/login/switchchild"),
+        ("GET", "/user"),
+        ("GET", "/user"),
+    ]
+    switch_req = history[1]
+    assert switch_req.hostname == f"{SCHOOL}.edupage.org"
+    assert switch_req.qs["studentid"] == [str(CHILD_ID)]
+
+
+def test_empty_roster_refused_switch_does_not_adopt_data_or_request_reauth():
+    """Server refusing switchchild raises child-context error, never session expiry."""
+    wrapper, api = _wrapper_with_api()
+    wrapper.verify_server_marker = True
+    original_data = dict(api.data)
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(
+            f"https://{SCHOOL}.edupage.org/portal/",
+            text=_account_page_without_children(),
+        )
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="NOT_OK")
+        http.get(f"https://{SCHOOL}.edupage.org/user", text=_user_page(edubar_child=CHILD_ID))
+
+        with pytest.raises(EdupageChildContextError) as excinfo:
+            wrapper._select_student_context(CHILD_ID, SCHOOL)
+
+        assert not isinstance(excinfo.value, EdupageSessionExpired)
+        assert [(r.method, r.path_url.split("?")[0]) for r in http.request_history] == [
+            ("GET", "/portal/"),
+            ("GET", "/login/switchchild"),
+        ]
+        assert api.data == original_data
+
+
+def test_empty_roster_rejects_confirming_page_for_other_child():
+    """Switchchild OK is not enough: confirming /user marker must match child."""
+    with pytest.raises(EdupageChildContextError):
+        _run_empty_roster_select(
+            confirm_page=_user_page(
+                edubar_child=OTHER_CHILD_ID,
+                userhome_child=OTHER_CHILD_ID,
+            )
+        )
+
+
+def test_empty_roster_rejects_missing_server_marker():
+    """Missing loggedChild marker on confirming /user still rejects."""
+    with pytest.raises(EdupageChildContextError):
+        _run_empty_roster_select(confirm_page=_user_page())
+
+
+def test_empty_roster_rejects_child_absent_from_students():
+    """Marker match alone is insufficient if child is absent from school students."""
+    raw = _user_page(edubar_child=CHILD_ID)
+    raw = raw.replace(f'"{CHILD_ID}": {{', f'"{OTHER_CHILD_ID}": {{').replace(
+        '"parentStudentids": [42, 43]', f'"parentStudentids": [{OTHER_CHILD_ID}]'
+    )
+    with pytest.raises(EdupageChildContextError):
+        _run_empty_roster_select(confirm_page=raw)
+
+
+def test_empty_roster_session_expiry_during_switch_still_raises_session_expired():
+    """A login page during switch still surfaces EdupageSessionExpired (re-auth path)."""
+    wrapper, api = _wrapper_with_api()
+    wrapper.verify_server_marker = True
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(
+            f"https://{SCHOOL}.edupage.org/portal/",
+            text=_account_page_without_children(),
+        )
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+        http.get(
+            f"https://{SCHOOL}.edupage.org/user",
+            text="<html><body>EduPage login</body></html>",
+        )
+        with pytest.raises(EdupageSessionExpired):
+            wrapper._select_student_context(CHILD_ID, SCHOOL)
+
+
+@pytest.mark.parametrize("bad_id", ["abc", None, True])
+def test_empty_roster_invalid_configured_id_never_calls_switchchild(bad_id):
+    """Non-integer / boolean configured ids fail closed before switching."""
+    wrapper, api = _wrapper_with_api()
+    wrapper.verify_server_marker = True
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(
+            f"https://{SCHOOL}.edupage.org/portal/",
+            text=_account_page_without_children(),
+        )
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+        http.get(f"https://{SCHOOL}.edupage.org/user", text=_user_page(edubar_child=CHILD_ID))
+
+        with pytest.raises(EdupageChildContextError):
+            wrapper._select_student_context(bad_id, SCHOOL)
+
+        assert [(r.method, r.path_url.split("?")[0]) for r in http.request_history] == [
+            ("GET", "/portal/"),
+        ]
+
+
+def test_non_empty_roster_missing_configured_child_does_not_fallback():
+    """Unchanged upstream strictness when MyAccount lists other circles only."""
+    other_circle_page = (
+        f'<div class="account-box selected box-ok">'
+        f'<a data-rowid="edupage;{SCHOOL};synthetic-parent;Rodic" '
+        f'data-edupage="{SCHOOL}"></a>'
+        f'<ul class="circles"><li>Other Child · '
+        f'<a data-uid="{OTHER_CHILD_ID}"></a></li></ul></div>'
+    )
+    wrapper, api = _wrapper_with_api()
+    wrapper.verify_server_marker = True
+    with requests_mock.Mocker(session=api.session) as http:
+        http.get(f"https://{SCHOOL}.edupage.org/portal/", text=other_circle_page)
+        http.get(f"https://{SCHOOL}.edupage.org/login/switchchild", text="OK")
+        http.get(f"https://{SCHOOL}.edupage.org/user", text=_user_page(edubar_child=CHILD_ID))
+
+        with pytest.raises(EdupageChildContextError):
+            wrapper._select_student_context(CHILD_ID, SCHOOL)
+
+        assert [(r.method, r.path_url.split("?")[0]) for r in http.request_history] == [
+            ("GET", "/portal/"),
+        ]
+
+
+async def test_ha_refresh_survives_empty_roster_without_reauth_or_child_swap(hass, monkeypatch):
+    """End-to-end HA entry: normal load, then circles vanish on MyAccount.
+
+    Refresh must keep succeeding via direct child selection, publish the
+    configured child's data, and never start reauthentication.
+    """
+    from unittest.mock import AsyncMock, Mock
+
+    from homeassistant import config_entries
+
+    from custom_components import homeassistantedupage as integration
+    from custom_components.homeassistantedupage.const import (
+        CONF_PHPSESSID,
+        CONF_STUDENT_ID,
+        CONF_STUDENT_NAME,
+        CONF_SUBDOMAIN,
+        DOMAIN,
+    )
+
+    entry = config_entries.ConfigEntry(
+        version=1,
+        minor_version=1,
+        domain=DOMAIN,
+        title="Edupage (Synthetic Child)",
+        data={
+            "username": "synthetic-parent",
+            CONF_SUBDOMAIN: SCHOOL,
+            CONF_PHPSESSID: "synthetic-session",
+            CONF_STUDENT_ID: CHILD_ID,
+            CONF_STUDENT_NAME: "Synthetic Child",
+        },
+        source="user",
+        entry_id="empty-roster-entry",
+        unique_id="empty-roster-unique",
+        discovery_keys=set(),
+        options={},
+        **(
+            {"subentries_data": {}}
+            if "subentries_data" in signature(config_entries.ConfigEntry).parameters
+            else {}
+        ),
+    )
+    entry._async_set_state(
+        hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS, None
+    )
+    reauth = Mock()
+    entry.async_start_reauth = reauth
+
+    async def fake_collect(edupage, student, student_name, **kwargs):
+        return {"student": {"id": student.person_id, "name": student.name}}
+
+    monkeypatch.setattr(integration, "_collect_data", fake_collect)
+    monkeypatch.setattr(integration, "_setup_services", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        AsyncMock(return_value=None),
+    )
+
+    state = {"portal": _account_page(), "switch_text": "OK"}
+    login_page = _user_page(edubar_child=CHILD_ID, userhome_child=CHILD_ID)
+    sdk_page = _user_page(edubar_child=CHILD_ID)
+
+    def portal_text(request, context):
+        return state["portal"]
+
+    def switch_text_cb(request, context):
+        return state["switch_text"]
+
+    confirm_pages = []
+
+    def user_cb(request, context):
+        return confirm_pages.pop(0)
+
+    coordinator = None
+    try:
+        with requests_mock.Mocker() as http:
+            http.get(f"https://{SCHOOL}.edupage.org/portal/", text=portal_text)
+            http.get(
+                f"https://{SCHOOL}.edupage.org/login/switchchild",
+                text=switch_text_cb,
+            )
+            http.get(f"https://{SCHOOL}.edupage.org/user", text=user_cb)
+
+            def queue_cycle(confirm_firstname):
+                confirm_pages.extend([
+                    login_page,
+                    sdk_page,
+                    _user_page(
+                        edubar_child=CHILD_ID,
+                        userhome_child=CHILD_ID,
+                        student_firstname=confirm_firstname,
+                    ),
+                ])
+
+            # Initial setup fetches /user twice before switching (initial
+            # session login + first-refresh login), then SDK switch + confirm.
+            confirm_pages.extend([login_page, login_page, sdk_page])
+            confirm_pages.append(
+                _user_page(
+                    edubar_child=CHILD_ID,
+                    userhome_child=CHILD_ID,
+                    student_firstname="Normal",
+                )
+            )
+            assert await integration.async_setup_entry(hass, entry) is True
+            coordinator = hass.data[DOMAIN][entry.entry_id]
+            assert coordinator.data["student"]["id"] == CHILD_ID
+            assert coordinator.data["student"]["name"] == "Normal Child"
+
+            # Next refresh: MyAccount has zero child circles, switch still OK.
+            state["portal"] = _account_page_without_children()
+            queue_cycle("Holiday")
+            await coordinator.async_refresh()
+            assert coordinator.last_update_success is True
+            assert coordinator.data["student"] == {
+                "id": CHILD_ID,
+                "name": "Holiday Child",
+            }
+            reauth.assert_not_called()
+
+            # Next refresh: server refuses switchchild -> failed update, no reauth,
+            # previously confirmed data retained.
+            state["switch_text"] = "ERROR"
+            confirm_pages.clear()
+            confirm_pages.append(login_page)
+            await coordinator.async_refresh()
+            assert coordinator.last_update_success is False
+            assert coordinator.data["student"] == {
+                "id": CHILD_ID,
+                "name": "Holiday Child",
+            }
+            reauth.assert_not_called()
+    finally:
+        if coordinator is not None:
+            await coordinator.async_shutdown()

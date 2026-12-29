@@ -591,7 +591,7 @@ def test_empty_roster_session_expiry_during_switch_still_raises_session_expired(
             wrapper._select_student_context(CHILD_ID, SCHOOL)
 
 
-@pytest.mark.parametrize("bad_id", ["abc", None, True])
+@pytest.mark.parametrize("bad_id", ["abc", None, True, 42.9, "4_2"])
 def test_empty_roster_invalid_configured_id_never_calls_switchchild(bad_id):
     """Non-integer / boolean configured ids fail closed before switching."""
     wrapper, api = _wrapper_with_api()

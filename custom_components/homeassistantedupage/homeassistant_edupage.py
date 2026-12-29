@@ -335,16 +335,18 @@ class Edupage:
             # get_children() returns []. switch_to_child() also accepts a numeric
             # student id on the current school; every server-side check below
             # still applies before any data is adopted.
-            if isinstance(student_id, bool):
+            if isinstance(student_id, bool) or not (
+                isinstance(student_id, int)
+                or (
+                    isinstance(student_id, str)
+                    and student_id.isascii()
+                    and student_id.isdigit()
+                )
+            ):
                 raise EdupageChildContextError(
                     "Unable to establish the configured EduPage child context"
                 )
-            try:
-                child_id = int(student_id)
-            except (TypeError, ValueError) as exc:
-                raise EdupageChildContextError(
-                    "Unable to establish the configured EduPage child context"
-                ) from exc
+            child_id = int(student_id)
             _LOGGER.debug(
                 "EDUPAGE MyAccount child roster is empty for %s; "
                 "trying direct child selection",
